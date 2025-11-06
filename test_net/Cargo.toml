@@ -1,0 +1,7 @@
+[package]
+name = "test_net"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+default-net = "0.22.0"
