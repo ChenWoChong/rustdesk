@@ -106,6 +106,8 @@ pub mod file_trait;
 pub mod helper;
 pub mod io_loop;
 pub mod screenshot;
+#[cfg(any(all(target_os = "macos", feature = "flutter"), test))]
+mod thunderbolt;
 
 pub const MILLI1: Duration = Duration::from_millis(1);
 pub const SEC30: Duration = Duration::from_secs(30);
@@ -3368,6 +3370,16 @@ impl LoginConfigHandler {
         &mut self.config
     }
 
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    fn thunderbolt_selected(&self) -> bool {
+        self.conn_type == ConnType::DEFAULT_CONN
+            && thunderbolt::selected(
+                &self.id,
+                self.direct,
+                std::env::var("RUSTDESK_THUNDERBOLT_PEER").ok().as_deref(),
+            )
+    }
+
     /// Get [`OptionMessage`] of the current [`LoginConfigHandler`].
     /// Return `None` if there's no option, for example, when the session is only for file transfer.
     ///
@@ -3415,6 +3427,15 @@ impl LoginConfigHandler {
                 msg.custom_fps = custom_fps;
                 *self.custom_fps.lock().unwrap() = Some(custom_fps as _);
             }
+        }
+        #[cfg(all(target_os = "macos", feature = "flutter"))]
+        if self.thunderbolt_selected() {
+            // Existing custom-quality units. HEVC at 3840x2160 targets ~50 Mbps.
+            msg.image_quality = Default::default();
+            msg.custom_image_quality = 500 << 8;
+            msg.custom_fps = 60;
+            *self.custom_fps.lock().unwrap() = Some(60);
+            log::info!("Thunderbolt preset enabled (quality 500, 60 fps)");
         }
         let view_only = self.get_toggle_option("view-only");
         if view_only {

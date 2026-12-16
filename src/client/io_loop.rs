@@ -1663,10 +1663,20 @@ impl<T: InvokeUiSession> Remote<T> {
             }
         }
         // send refresh
+        #[cfg(all(target_os = "macos", feature = "flutter"))]
+        let thunderbolt = self.handler.lc.read().unwrap().thunderbolt_selected();
         for (display, thread) in self.video_threads.iter_mut() {
             let ctl = &mut thread.fps_control;
             let video_queue = thread.video_queue.read().unwrap();
             let tolerable = std::cmp::min(min_decode_fps, video_queue.capacity() / 2);
+            #[cfg(all(target_os = "macos", feature = "flutter"))]
+            if thunderbolt
+                && !ctl
+                    .backlog
+                    .needs_refresh(video_queue.len(), tolerable, video_queue.capacity())
+            {
+                continue;
+            }
             if ctl.refresh_times < 20 // enough
                     && (video_queue.len() > tolerable
                             && (ctl.refresh_times == 0 || ctl.last_refresh_instant.map(|t|t.elapsed().as_secs() > 10).unwrap_or(false)))
@@ -2928,6 +2938,14 @@ impl<T: InvokeUiSession> Remote<T> {
             discard_queue: discard_queue.clone(),
         };
         let handler = self.handler.ui_handler.clone();
+        #[cfg(all(target_os = "macos", feature = "flutter"))]
+        let mut presentation = self
+            .handler
+            .lc
+            .read()
+            .unwrap()
+            .thunderbolt_selected()
+            .then(|| (video_queue.clone(), None::<Instant>));
         crate::client::start_video_thread(
             self.handler.clone(),
             display,
@@ -2940,6 +2958,18 @@ impl<T: InvokeUiSession> Remote<T> {
                   data: &mut scrap::ImageRgb,
                   _texture: *mut c_void,
                   pixelbuffer: bool| {
+                #[cfg(all(target_os = "macos", feature = "flutter"))]
+                if let Some((queue, last)) = presentation.as_mut() {
+                    if let Some(previous) = last {
+                        if !client::thunderbolt::should_present(
+                            queue.read().unwrap().len(),
+                            previous.elapsed(),
+                        ) {
+                            return;
+                        }
+                    }
+                    *last = Some(Instant::now());
+                }
                 *frame_count.write().unwrap() += 1;
                 if pixelbuffer {
                     handler.on_rgba(display, data);
@@ -3165,6 +3195,8 @@ impl RemoveJob {
 
 #[derive(Debug, Default)]
 struct FpsControl {
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    backlog: client::thunderbolt::Backlog,
     refresh_times: usize,
     last_refresh_instant: Option<Instant>,
     idle_counter: usize,
