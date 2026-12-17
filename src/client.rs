@@ -3430,12 +3430,13 @@ impl LoginConfigHandler {
         }
         #[cfg(all(target_os = "macos", feature = "flutter"))]
         if self.thunderbolt_selected() {
-            // Existing custom-quality units. HEVC at 3840x2160 targets ~50 Mbps.
+            let quality =
+                thunderbolt::quality(std::env::var("RUSTDESK_THUNDERBOLT_MBPS").ok().as_deref());
             msg.image_quality = Default::default();
-            msg.custom_image_quality = 500 << 8;
+            msg.custom_image_quality = quality << 8;
             msg.custom_fps = 60;
             *self.custom_fps.lock().unwrap() = Some(60);
-            log::info!("Thunderbolt preset enabled (quality 500, 60 fps)");
+            log::info!("Thunderbolt preset enabled (quality {quality}, 60 fps)");
         }
         let view_only = self.get_toggle_option("view-only");
         if view_only {

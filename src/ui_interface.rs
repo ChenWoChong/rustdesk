@@ -199,7 +199,9 @@ pub fn use_texture_render() -> bool {
 
     #[cfg(target_os = "macos")]
     return cfg!(feature = "flutter")
-        && LocalConfig::get_option(keys::OPTION_TEXTURE_RENDER) == "Y";
+        && (LocalConfig::get_option(keys::OPTION_TEXTURE_RENDER) == "Y"
+            || std::env::var("RUSTDESK_THUNDERBOLT_PEER")
+                .is_ok_and(|peer| peer.parse::<std::net::Ipv4Addr>().is_ok()));
 
     #[cfg(target_os = "linux")]
     return cfg!(feature = "flutter")

@@ -4,6 +4,17 @@ pub(super) fn selected(peer: &str, direct: Option<bool>, target: Option<&str>) -
     direct == Some(true) && target == Some(peer) && peer.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
+// The existing HEVC encoder scales 4K quality units by about 0.1 Mbps.
+// Stay within the server's 2000-unit ceiling, even for a hand-set environment.
+pub(super) fn quality(mbps: Option<&str>) -> i32 {
+    match mbps {
+        Some("100") => 1000,
+        Some("150") => 1500,
+        Some("200") => 2000,
+        _ => 500,
+    }
+}
+
 // Keep decoding interdependent frames, but coalesce redundant presentations
 // while catching up. Always present the tail, even if the desktop goes idle.
 pub(super) fn should_present(queued: usize, elapsed: std::time::Duration) -> bool {
@@ -29,6 +40,15 @@ impl Backlog {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn bitrate_presets_keep_the_original_default_and_encoder_limit() {
+        assert_eq!(quality(None), 500);
+        assert_eq!(quality(Some("100")), 1000);
+        assert_eq!(quality(Some("150")), 1500);
+        assert_eq!(quality(Some("200")), 2000);
+        assert_eq!(quality(Some("201")), 500);
+    }
 
     #[test]
     fn refresh_only_for_sustained_or_near_full_backlog() {

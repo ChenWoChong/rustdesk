@@ -599,6 +599,7 @@ impl VideoRenderer {
         }
         unsafe { func(info.texture_rgba_ptr as _, pixel_buffer) };
         if info.notify_render_type != Some(RenderType::PixelBuffer) {
+            log::info!("First CVPixelBuffer sent to Flutter for display {display} ({w}x{h})");
             info.notify_render_type = Some(RenderType::PixelBuffer);
             true
         } else {
