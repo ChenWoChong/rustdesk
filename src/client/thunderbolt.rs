@@ -1,3 +1,6 @@
+#[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+pub(super) mod nv12;
+
 // The launcher checks the macOS route before starting the viewer. Never apply
 // its override to a relay, another session, or an ID resolved by rendezvous.
 pub(super) fn selected(peer: &str, direct: Option<bool>, target: Option<&str>) -> bool {

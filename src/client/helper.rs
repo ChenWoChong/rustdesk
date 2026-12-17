@@ -10,6 +10,8 @@ pub struct QualityStatus {
     pub delay: Option<i32>,
     pub target_bitrate: Option<i32>,
     pub codec_format: Option<CodecFormat>,
+    #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+    pub raw_format: Option<&'static str>,
     pub chroma: Option<String>,
 }
 

@@ -98,6 +98,8 @@ pub struct Remote<T: InvokeUiSession> {
     elevation_requested: bool,
     peer_info: ParsedPeerInfo,
     video_threads: HashMap<usize, VideoThread>,
+    #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+    nv12: Option<client::thunderbolt::nv12::Video>,
     last_auto_fps: Option<usize>,
     chroma: Arc<RwLock<Option<Chroma>>>,
     last_record_state: bool,
@@ -152,6 +154,8 @@ impl<T: InvokeUiSession> Remote<T> {
             elevation_requested: false,
             peer_info: Default::default(),
             video_threads: Default::default(),
+            #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+            nv12: None,
             last_auto_fps: None,
             chroma: Default::default(),
             last_record_state: false,
@@ -392,6 +396,11 @@ impl<T: InvokeUiSession> Remote<T> {
                             }
                             fps_instant = Instant::now();
                             let mut speed = self.data_count.swap(0, Ordering::Relaxed);
+                            #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+                            if let Some(status) = self.nv12.as_ref().and_then(|v| v.status(elapsed as usize)) {
+                                self.handler.update_quality_status(status);
+                                continue;
+                            }
                             speed = speed * 1000 / elapsed as usize;
                             let speed = format!("{:.2}kB/s", speed as f32 / 1024 as f32);
 
@@ -2366,6 +2375,8 @@ impl<T: InvokeUiSession> Remote<T> {
                         }
                     }
                     Some(misc::Union::SwitchDisplay(s)) => {
+                        #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+                        self.stop_nv12();
                         self.handler.handle_peer_switch_display(&s);
                         if let Some(thread) = self.video_threads.get_mut(&(s.display as usize)) {
                             thread.video_sender.send(MediaData::Reset).ok();
@@ -2669,6 +2680,8 @@ impl<T: InvokeUiSession> Remote<T> {
                 .await;
             }
             Some(back_notification::Union::PrivacyModeState(state)) => {
+                #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+                self.stop_nv12();
                 if !self
                     .handle_back_msg_privacy_mode(
                         state.enum_value_or(back_notification::PrivacyModeState::PrvStateUnknown),
@@ -2923,6 +2936,13 @@ impl<T: InvokeUiSession> Remote<T> {
         }
     }
 
+    #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+    fn stop_nv12(&mut self) {
+        if self.nv12.take().is_some() {
+            self.handler.capture_displays(vec![0], vec![], vec![]);
+        }
+    }
+
     fn new_video_thread(&mut self, display: usize) {
         let video_queue = Arc::new(RwLock::new(ArrayQueue::new(client::VIDEO_QUEUE_SIZE)));
         let (video_sender, video_receiver) = std::sync::mpsc::channel::<MediaData>();
@@ -2938,6 +2958,11 @@ impl<T: InvokeUiSession> Remote<T> {
             discard_queue: discard_queue.clone(),
         };
         let handler = self.handler.ui_handler.clone();
+        #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+        let raw_active = {
+            self.nv12 = client::thunderbolt::nv12::Video::start(&self.handler, display);
+            self.nv12.as_ref().map(|video| video.active())
+        };
         #[cfg(all(target_os = "macos", feature = "flutter"))]
         let mut presentation = self
             .handler
@@ -2971,6 +2996,13 @@ impl<T: InvokeUiSession> Remote<T> {
                     *last = Some(Instant::now());
                 }
                 *frame_count.write().unwrap() += 1;
+                #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+                if raw_active
+                    .as_ref()
+                    .is_some_and(|v| v.load(std::sync::atomic::Ordering::Acquire))
+                {
+                    return;
+                }
                 if pixelbuffer {
                     handler.on_rgba(display, data);
                 } else {
@@ -2997,6 +3029,10 @@ impl<T: InvokeUiSession> Remote<T> {
         }
         let state = self.handler.lc.read().unwrap().record_state;
         let start = state && permission;
+        #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+        if start {
+            self.stop_nv12();
+        }
         if self.last_record_state == start {
             return;
         }

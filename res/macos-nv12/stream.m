@@ -1,7 +1,9 @@
 #import "media.h"
+#import "wire.h"
 #import <AppKit/AppKit.h>
 #include <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
+#import <VideoToolbox/VideoToolbox.h>
 #include <arpa/inet.h>
 #include <dispatch/dispatch.h>
 #include <netinet/tcp.h>
@@ -12,11 +14,6 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
-#define W 3840
-#define H 2160
-#define L (W * H)
-#define SIZE (L + L / 2)
-#define N 600
 static int tx, fd;
 static unsigned char key[crypto_secretbox_KEYBYTES];
 double now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6; }
@@ -82,69 +79,6 @@ static int connectPeer(char **argv) {
   return 0;
 }
 
-// The two planes are in a 2:1 ratio. Every stripe covers whole rows and
-// belongs to one plane. Row padding on a capture surface never goes on wire.
-static void transfer(CVPixelBufferRef frame, int w, int h, int parts,
-                     uint64_t sequence, unsigned char *cipher) {
-  if (CVPixelBufferGetWidth(frame) != (size_t)w ||
-      CVPixelBufferGetHeight(frame) != (size_t)h ||
-      CVPixelBufferGetPixelFormatType(frame) !=
-          kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
-      CVPixelBufferGetPlaneCount(frame) != 2 ||
-      CVPixelBufferLockBaseAddress(frame, tx ? kCVPixelBufferLock_ReadOnly : 0))
-    exit(6);
-  int rows = h * 3 / 2 / parts, len = rows * w,
-      packet = len + crypto_secretbox_MACBYTES;
-  dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
-  dispatch_group_t group = dispatch_group_create();
-  dispatch_semaphore_t ready[6];
-  for (int j = 0; j < parts; j++) {
-    int plane = j * rows >= h;
-    size_t stride = CVPixelBufferGetBytesPerRowOfPlane(frame, plane);
-    size_t first = j * rows - plane * h;
-    unsigned char *base = CVPixelBufferGetBaseAddressOfPlane(frame, plane);
-    if (!base || stride < (size_t)w ||
-        first + rows > CVPixelBufferGetHeightOfPlane(frame, plane))
-      exit(6);
-    unsigned char *pixels = base + first * stride;
-    unsigned char *buf = cipher + j * packet;
-    if (!tx)
-      io(0, buf, packet);
-    dispatch_semaphore_t gate = ready[j] = dispatch_semaphore_create(0);
-    dispatch_group_async(group, q, ^{
-      unsigned char nonce[crypto_secretbox_NONCEBYTES] = {0};
-      uint64_t id = sequence * 8 + j;
-      memcpy(nonce, &id, sizeof id);
-      unsigned char *data = stride == (size_t)w ? pixels : malloc(len);
-      if (!data)
-        exit(6);
-      if (tx) {
-        if (data != pixels)
-          for (int r = 0; r < rows; r++)
-            memcpy(data + w * r, pixels + stride * r, w);
-        if (crypto_secretbox_easy(buf, data, len, nonce, key))
-          exit(7);
-        dispatch_semaphore_signal(gate);
-      } else {
-        if (crypto_secretbox_open_easy(data, buf, packet, nonce, key))
-          exit(8);
-        if (data != pixels)
-          for (int r = 0; r < rows; r++)
-            memcpy(pixels + stride * r, data + w * r, w);
-      }
-      if (data != pixels)
-        free(data);
-    });
-  }
-  if (tx)
-    for (int j = 0; j < parts; j++) {
-      dispatch_semaphore_wait(ready[j], DISPATCH_TIME_FOREVER);
-      io(1, cipher + j * packet, packet);
-    }
-  dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
-  CVPixelBufferUnlockBaseAddress(frame, tx ? kCVPixelBufferLock_ReadOnly : 0);
-}
-
 static CVPixelBufferPoolRef poolFor(int w, int h) {
   NSDictionary *attrs = @{
     (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
@@ -181,78 +115,201 @@ static void pattern(CVPixelBufferRef frame, int w, int h, int i, BOOL verify) {
   CVPixelBufferUnlockBaseAddress(frame, 0);
 }
 
-static void run(BOOL live, BOOL resize, int parts) {
-  unsigned char *cipher = malloc(SIZE + 6 * crypto_secretbox_MACBYTES);
-  if (!cipher)
-    exit(5);
+static void captureFrames(RDWire *wire, int w, int h, bool rgb, bool session) {
+  VTPixelTransferSessionRef convert = NULL;
   CVPixelBufferPoolRef pool = NULL;
-  int width = 0;
-  int count = resize ? 360 : N;
-  double start = now(), lat[N];
-  int late = 0, changes = 0;
-  for (int i = 0; i < count; i++)
+  if (rgb) {
+    if (VTPixelTransferSessionCreate(NULL, &convert))
+      exit(12);
+    pool = poolFor(w, h);
+  }
+  CVPixelBufferRef pending = NULL;
+  double last = now(), start = 0;
+  unsigned frames = 0;
+  while (session || frames < 600)
     @autoreleasepool {
-      int w = (resize && (i / 90) % 2) ? 1920 : W, h = w * 9 / 16;
-      if (w != width) {
-        if (pool)
-          CVPixelBufferPoolRelease(pool);
-        if (!tx || !live)
-          pool = poolFor(w, h);
-        if (tx && i > 0) {
-          usleep(320000);
-          changes++;
+      CVPixelBufferRef source = copyLatestFrame();
+      if (!source) {
+        double idle = now() - last;
+        if (pending && idle >= 150) {
+          if (rd_write_frame(wire, pending, RD_RGB))
+            exit(4);
+          CVPixelBufferRelease(pending);
+          pending = NULL;
+        } else if (idle >= 1000) {
+          if (rd_write_frame(wire, NULL, RD_IDLE))
+            exit(4);
+          last = now();
+        } else {
+          usleep(idle > 100 ? 4000 : 500);
         }
-        width = w;
+        continue;
       }
-      CVPixelBufferRef frame = NULL;
-      if (tx && live) {
-        double deadline = now() + 4000;
-        while (!(frame = copyLatestFrame())) {
-          if (now() > deadline) {
-            fprintf(stderr, "No new screen frame for 4 seconds. Run with "
-                            "moving content.\n");
-            exit(12);
-          }
-          usleep(500);
-        }
-        if (i == 0)
-          start = now();
-      } else {
-        if (CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &frame))
-          exit(5);
-        if (tx) {
-          double left = start + i * 1000.0 / 60 + changes * 320 - now();
-          if (left > 0)
-            usleep(left * 1000);
-          pattern(frame, w, h, i, NO);
-        }
+      last = now();
+      if (!frames)
+        start = last;
+      CVPixelBufferRef output = source;
+      if (rgb) {
+        if (pending)
+          CVPixelBufferRelease(pending);
+        pending = source;
+        if (CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &output) ||
+            VTPixelTransferSessionTransferImage(convert, source, output))
+          exit(12);
       }
-      double t = now();
-      transfer(frame, w, h, parts, (uint64_t)parts * N + i, cipher);
-      if (!tx && !live)
-        pattern(frame, w, h, i, YES);
-      // The sender can start the next frame while AppKit schedules this one.
-      unsigned char ack = 0;
-      io(!tx, &ack, 1);
-      if (!tx)
-        present(frame);
-      CVPixelBufferRelease(frame);
-      lat[i] = now() - t;
-      if (lat[i] > 1000.0 / 60)
-        late++;
+      if (rd_write_frame(wire, output, RD_VIDEO))
+        exit(4);
+      CVPixelBufferRelease(output);
+      frames++;
     }
-  double dt = now() - start;
-  qsort(lat, count, sizeof(double), cmp);
-  printf("%s stripes=%d frames=%d fps=%.2f", tx ? "tx" : "rx", parts, count,
-         count * 1000 / dt);
-  if (tx)
-    printf(" ack_ms=%.2f ack95=%.2f over16.67=%d", lat[count / 2],
-           lat[count * 95 / 100], late);
-  puts("");
+  if (rd_drain(wire))
+    exit(4);
+  printf("tx width=%d frames=%u fps=%.2f\n", w, frames,
+         frames * 1000 / (now() - start));
   fflush(stdout);
-  free(cipher);
+  if (pending)
+    CVPixelBufferRelease(pending);
   if (pool)
     CVPixelBufferPoolRelease(pool);
+  if (convert)
+    CFRelease(convert);
+}
+
+// Exercise a full-colour snapshot, a single changed strip and a no-change
+// snapshot. Check every pixel, including all strips reused by the receiver.
+static void verifyRGB(RDWire *wire, int w, int h) {
+  for (int i = 0; i < 3; i++) {
+    CVPixelBufferRef f = NULL;
+    if (tx) {
+      if (CVPixelBufferCreate(NULL, w, h, kCVPixelFormatType_32BGRA, NULL, &f))
+        exit(5);
+    } else {
+      int kind = rd_read_frame(wire, &f);
+      int expected = i == 0 ? RD_ALL : i == 1 ? 4 : 0;
+      if (!f || kind != (RD_RGB | expected))
+        exit(9);
+    }
+    if (CVPixelBufferLockBaseAddress(f, 0))
+      exit(6);
+    uint8_t *p = CVPixelBufferGetBaseAddress(f);
+    for (int y = 0; y < h; y++) {
+      uint8_t value = i && y / (h / RD_PARTS) == 2 ? 95 : 37;
+      for (int x = 0; x < w * 4; x++) {
+        if (tx)
+          p[x] = value;
+        else if (p[x] != value)
+          exit(9);
+      }
+      p += CVPixelBufferGetBytesPerRow(f);
+    }
+    CVPixelBufferUnlockBaseAddress(f, 0);
+    if (tx && rd_write_frame(wire, f, RD_RGB))
+      exit(4);
+    CVPixelBufferRelease(f);
+  }
+  if (tx && rd_drain(wire))
+    exit(4);
+  puts("RGB snapshot, changed strip and reuse verified");
+}
+
+static void run(NSString *mode, int width, bool live, bool session) {
+  bool resize = [mode isEqual:@"resize"];
+  bool verify = [mode isEqual:@"verify"];
+  int count = resize ? 360 : 600;
+  double gaps[600], start = now(), previous = start;
+  int slow = 0, stills = 0;
+  RDWire *wire = NULL;
+  CVPixelBufferPoolRef pool = NULL;
+  uint8_t epochKey[32];
+  int w = 0, h = 0;
+  for (int i = 0; i < count; i++)
+    @autoreleasepool {
+      if (!i || (resize && i % 90 == 0)) {
+        if (wire) {
+          if (tx && rd_drain(wire))
+            exit(4);
+          rd_wire_free(wire);
+          if (pool)
+            CVPixelBufferPoolRelease(pool);
+          if (tx)
+            usleep(320000);
+        }
+        w = resize && (i / 90) % 2 ? 3840 : width;
+        h = w * 9 / 16;
+        uint8_t epoch = i / 90;
+        if (resize && crypto_generichash(epochKey, 32, &epoch, 1, key, 32))
+          exit(7);
+        wire = rd_wire_new(fd, resize ? epochKey : key, w, h);
+        if (!wire)
+          exit(5);
+        if (verify) {
+          verifyRGB(wire, w, h);
+          rd_wire_free(wire);
+          return;
+        }
+        if (tx && live) {
+          captureFrames(wire, w, h, [mode hasSuffix:@"rgb"], session);
+          rd_wire_free(wire);
+          return;
+        }
+        if (tx)
+          pool = poolFor(w, h);
+      }
+      CVPixelBufferRef frame = NULL;
+      if (tx) {
+        double left =
+            start + i * 1000.0 / 60 + (resize ? i / 90 * 320 : 0) - now();
+        if (left > 0)
+          usleep(left * 1000);
+        if (CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &frame))
+          exit(5);
+        pattern(frame, w, h, i, NO);
+        if (rd_write_frame(wire, frame, RD_VIDEO))
+          exit(4);
+      } else {
+        int kind = rd_read_frame(wire, &frame);
+        if (kind < 0) {
+          fprintf(stderr, "receive failed %d\n", kind);
+          exit(8);
+        }
+        if (!frame) {
+          i--;
+          continue;
+        }
+        if (kind & RD_RGB)
+          stills++;
+        if (!live)
+          pattern(frame, w, h, i, YES);
+        present(frame);
+        if (kind & RD_RGB) {
+          CVPixelBufferRelease(frame);
+          i--;
+          continue;
+        }
+      }
+      CVPixelBufferRelease(frame);
+      double end = now();
+      if (!i)
+        start = end;
+      else {
+        gaps[i - 1] = end - previous;
+        if (gaps[i - 1] > 33.34)
+          slow++;
+      }
+      previous = end;
+    }
+  if (tx && rd_drain(wire))
+    exit(4);
+  qsort(gaps, count - 1, sizeof(double), cmp);
+  printf(
+      "%s width=%d frames=%d fps=%.2f gap95=%.2f max=%.2f over33=%d rgb=%d\n",
+      tx ? "tx" : "rx", width, count, 1000 * (count - 1) / (previous - start),
+      gaps[(count - 1) * 95 / 100], gaps[count - 2], slow, stills);
+  fflush(stdout);
+  if (pool)
+    CVPixelBufferPoolRelease(pool);
+  rd_wire_free(wire);
+  sodium_memzero(epochKey, sizeof epochKey);
 }
 
 int main(int argc, char **argv) {
@@ -266,27 +323,40 @@ int main(int argc, char **argv) {
     }
     if (argc != 5 || (strcmp(argv[1], "send") && strcmp(argv[1], "receive")))
       return 1;
-    BOOL live = !strcmp(argv[4], "live"), resize = !strcmp(argv[4], "resize");
-    BOOL bench = !strcmp(argv[4], "bench");
-    if (!live && !resize && !bench && strcmp(argv[4], "display"))
+    NSString *mode = [NSString stringWithUTF8String:argv[4]];
+    if (![@[
+          @"bench", @"bench4", @"verify", @"resize", @"display", @"display4",
+          @"live", @"live5", @"live5rgb", @"live4096", @"session5", @"session4",
+          @"session4096", @"session5rgb", @"session4rgb", @"session4096rgb"
+        ] containsObject:mode])
       return 1;
+    bool session = [mode hasPrefix:@"session"];
+    bool live = session || [mode hasPrefix:@"live"];
+    int width = [mode containsString:@"4096"] ? 4096
+                : ([mode isEqual:@"live"] || [mode hasSuffix:@"4"] ||
+                   [mode hasSuffix:@"4rgb"])
+                    ? 3840
+                    : 5120;
     int rc = connectPeer(argv);
     if (rc)
       return rc;
-    if (live || (!bench && !tx)) {
-      [NSApplication sharedApplication];
+    if (session) {
       if (!tx)
-        startViewer();
-      if (tx && live)
-        startCapture();
-      runWindow(^{
-        run(live, resize, 6);
-      });
-    } else {
-      if (bench)
-        run(NO, NO, 3);
-      run(NO, resize, 6);
+        return 1;
+      alarm(0);
     }
+    if (live ||
+        (!tx && ([mode hasPrefix:@"display"] || [mode isEqual:@"resize"]))) {
+      [NSApplication sharedApplication];
+      if (tx)
+        startCapture(width, width * 9 / 16, [mode hasSuffix:@"rgb"], session);
+      else
+        startViewer(width, width * 9 / 16);
+      runWindow(^{
+        run(mode, width, live, session);
+      });
+    } else
+      run(mode, width, live, session);
     sodium_memzero(key, sizeof key);
     close(fd);
   }

@@ -15,6 +15,17 @@ fn build_windows() {
 
 #[cfg(target_os = "macos")]
 fn build_mac() {
+    #[cfg(all(feature = "flutter", feature = "hwcodec"))]
+    {
+        cc::Build::new()
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .define("RD_RECEIVER", None)
+            .file("res/macos-nv12/wire.m")
+            .compile("nv12_receiver");
+        println!("cargo:rerun-if-changed=res/macos-nv12/wire.m");
+        println!("cargo:rerun-if-changed=res/macos-nv12/wire.h");
+    }
     let file = "src/platform/macos.mm";
     let mut b = cc::Build::new();
     if let Ok(os_version::OsVersion::MacOS(v)) = os_version::detect() {

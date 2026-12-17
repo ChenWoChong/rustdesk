@@ -2041,6 +2041,30 @@ Future<bool> restoreWindowPosition(WindowType type,
     return false;
   }
 
+  // A saved remote window may belong to a smaller external display.
+  if (isMacOS &&
+      type == WindowType.RemoteDesktop &&
+      windowId != null &&
+      peerId != null &&
+      bind.mainGetEnv(key: 'RUSTDESK_NV12_FULLSCREEN') == '1' &&
+      bind.mainGetEnv(key: 'RUSTDESK_THUNDERBOLT_PEER') == peerId) {
+    for (final screen in await window_size.getScreenList()) {
+      if (screen.frame.width * screen.scaleFactor == 5120 &&
+          screen.frame.height * screen.scaleFactor == 2880) {
+        final wc = WindowController.fromWindowId(windowId);
+        await wc.setFrame(screen.visibleFrame.deflate(32));
+        await Future.delayed(const Duration(milliseconds: 300));
+        if (kWindowId == windowId) {
+          stateGlobal.setFullscreen(true);
+        } else {
+          DesktopMultiWindow.invokeMethod(
+              windowId, kWindowEventSetFullscreen, 'true');
+        }
+        return true;
+      }
+    }
+  }
+
   bool isRemotePeerPos = false;
   String? pos;
   // No need to check mainGetLocalBoolOptionSync(kOptionOpenNewConnInTabs)

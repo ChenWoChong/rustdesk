@@ -11,7 +11,7 @@ fi
 xcrun clang -O3 -fobjc-arc -fblocks -Wall -Wextra -mmacosx-version-min=13.0 \
     -framework Foundation -framework CoreVideo -framework CoreMedia \
     -framework AppKit -framework AVFoundation -framework ScreenCaptureKit \
-    stream.m media.m "${sodium[@]}" -o "$out"
+    stream.m media.m wire.m -framework VideoToolbox "${sodium[@]}" -o "$out"
 [[ "${2:-}" == --sender-app ]] || exit 0
 
 # A dedicated identity keeps screen recording approval separate from SSH.
@@ -28,7 +28,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSUIElement</key><true/>
-<key>NSScreenCaptureUsageDescription</key><string>Send a short screen test over the direct Thunderbolt connection.</string>
+<key>NSScreenCaptureUsageDescription</key><string>Share this screen over an authenticated Thunderbolt connection.</string>
 </dict></plist>
 PLIST
 codesign --force --sign - "$app"

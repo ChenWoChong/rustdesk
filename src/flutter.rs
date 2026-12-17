@@ -798,6 +798,9 @@ impl InvokeUiSession for FlutterHandler {
 
     fn update_quality_status(&self, status: QualityStatus) {
         const NULL: String = String::new();
+        let codec = status.codec_format.map_or(NULL, |it| it.to_string());
+        #[cfg(all(target_os = "macos", feature = "hwcodec"))]
+        let codec = status.raw_format.map(String::from).unwrap_or(codec);
         self.push_event(
             "update_quality_status",
             &[
@@ -811,10 +814,7 @@ impl InvokeUiSession for FlutterHandler {
                     "target_bitrate",
                     &status.target_bitrate.map_or(NULL, |it| it.to_string()),
                 ),
-                (
-                    "codec_format",
-                    &status.codec_format.map_or(NULL, |it| it.to_string()),
-                ),
+                ("codec_format", &codec),
                 ("chroma", &status.chroma.map_or(NULL, |it| it.to_string())),
             ],
             &[],
