@@ -2,6 +2,8 @@
 
 本分支在 macOS Flutter 客户端中提供可选的 NV12 视频通道。需要两端使用同一版本的工具、接收端启用 hwcodec 和纹理渲染，并通过已验证的 SSH 别名免交互登录发送端。普通 RustDesk 启动不启用此通道。
 
+[双机结果](../../docs/macos-thunderbolt/results.md) · [技术调研](../../docs/macos-thunderbolt/research.md) · [代码审查和故障复测](../../docs/macos-thunderbolt/review.md) · [后续计划](../../docs/macos-thunderbolt/plan.md)
+
 ## 安装
 
 客户端按仓库的 macOS Flutter 流程构建，包含 flutter、hwcodec。被控端继续运行 RustDesk，并另外构建屏幕采集程序。两端需安装 macOS 13 或更高版本、Xcode 和 libsodium。可用 SODIUM_PREFIX 指向含 include 和 lib 的 Release 安装目录，否则通过 pkg-config 查找。以下命令在仓库根目录执行。
@@ -23,7 +25,7 @@ open -n -W "$bin/RustDesk NV12.app" --args permission
 
 ## 在 RustDesk 里使用
 
-将 ssh-host 替换为走雷雳网桥的发送端别名。退出已有的客户端窗口后，指定本分支的 RustDesk.app 启动。窗口从普通视频开始，收到通过完整校验的首帧后切换。质量面板显示 NV12 或静止补帧的 BGRA，帧率为提交给纹理的次数，速度为图像净数据，不含协议开销。
+将 ssh-host 替换为走雷雳网桥的发送端别名。退出已有的客户端窗口后，指定本分支的 RustDesk.app 启动。窗口从普通视频开始，首帧通过完整校验并调用了匹配窗口的纹理插件后切换。未能提交时保留或恢复常规视频。插件调用成功不代表已经在物理屏幕上呈现。质量面板显示 NV12 或静止补帧的 BGRA，帧率为提交给纹理的次数，速度为图像净数据，不含协议开销。
 
 ```sh
 res/macos-nv12/run.sh ssh-host connect /path/to/RustDesk.app
