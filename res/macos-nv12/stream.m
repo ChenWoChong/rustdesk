@@ -224,7 +224,8 @@ static void run(NSString *mode, int width, bool live, bool session) {
   int w = 0, h = 0;
   for (int i = 0; i < count; i++)
     @autoreleasepool {
-      if (!i || (resize && i % 90 == 0)) {
+      // A heartbeat can arrive before the first video frame. Keep its sequence.
+      if (!wire || (resize && i > 0 && i % 90 == 0)) {
         if (wire) {
           if (tx && rd_drain(wire))
             exit(4);
