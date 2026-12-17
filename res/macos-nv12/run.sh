@@ -2,6 +2,8 @@
 # The key travels over an existing, verified SSH connection, never in argv.
 set -euo pipefail
 host=${1:?usage: run.sh ssh-host}
+mode=${2:-bench}
+case "$mode" in bench|display|live|resize) ;; *) exit 2 ;; esac
 [[ "$host" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$ ]] || exit 2
 ssh_opts=(-T -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=5)
 read -r viewer _ sender _ < <(ssh "${ssh_opts[@]}" "$host" 'echo "$SSH_CONNECTION"' | tail -1)
@@ -18,7 +20,13 @@ work=$(mktemp -d)
 trap 'rm -f "$work/key"; rmdir "$work"' EXIT
 mkfifo "$work/key"
 bin=.local/share/rustdesk-dev/thunderbolt/nv3
-ssh "${ssh_opts[@]}" "$host" "~/$bin send $viewer $sender" <"$work/key" &
+remote="~/$bin send $viewer $sender $mode"
+if [[ "$mode" == live ]]; then
+    remote="~/${bin%/*}/send-live.sh $viewer $sender"
+fi
+ssh "${ssh_opts[@]}" "$host" "$remote" <"$work/key" &
 pid=$!
-openssl rand 32 | tee "$work/key" | "$HOME/$bin" receive "$viewer" "$sender"
-wait "$pid"
+rc=0
+openssl rand 32 | tee "$work/key" | "$HOME/$bin" receive "$viewer" "$sender" "$mode" || rc=$?
+wait "$pid" || rc=$?
+exit "$rc"
