@@ -65,6 +65,8 @@ use std::{
 pub const OPTION_REFRESH: &'static str = "refresh";
 
 mod static_refresh;
+#[cfg(any(target_os = "macos", test))]
+mod macos_pacing;
 
 #[cfg(windows)]
 const DXGI_RECOVERY_LIMIT: usize = 3;
@@ -748,6 +750,8 @@ fn run(vs: VideoService) -> ResultType<()> {
         capture_height,
     );
     let (mut second_instant, mut send_counter) = (Instant::now(), 0);
+    #[cfg(target_os = "macos")]
+    let mut next_capture = None;
 
     while sp.ok() {
         #[cfg(windows)]
@@ -1028,6 +1032,17 @@ fn run(vs: VideoService) -> ResultType<()> {
         let elapsed = now.elapsed();
         // may need to enable frame(timeout)
         log::trace!("{:?} {:?}", time::Instant::now(), elapsed);
+        #[cfg(target_os = "macos")]
+        if vs.source.is_monitor() && quality >= 10.0 && spf <= Duration::from_secs_f32(1.0 / 60.0) {
+            let deadline = macos_pacing::deadline(next_capture, now, spf);
+            next_capture = Some(deadline);
+            if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
+                std::thread::sleep(delay);
+            }
+            continue;
+        } else {
+            next_capture = None;
+        }
         if elapsed < spf {
             std::thread::sleep(spf - elapsed);
         }
