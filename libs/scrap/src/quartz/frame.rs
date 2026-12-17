@@ -38,6 +38,17 @@ impl Frame {
         self.bgra_stride
     }
 
+    // The comparison buffer is a copy of the full IOSurface allocation.
+    // Only reuse its prefix when it starts at the first BGRA row.
+    pub(crate) fn packed_bgra_stride(&self, width: usize, height: usize) -> Option<usize> {
+        let plane = unsafe { IOSurfaceGetBaseAddressOfPlane(self.surface, 0) };
+        let stride = unsafe { IOSurfaceGetBytesPerRowOfPlane(self.surface, 0) };
+        (plane.cast::<u8>().cast_const() == self.inner.as_ptr()
+            && stride >= width.checked_mul(4)?
+            && stride.checked_mul(height)? <= self.inner.len())
+        .then_some(stride)
+    }
+
     pub fn surface_to_bgra<'a>(&'a mut self, h: usize) {
         unsafe {
             let plane0 = IOSurfaceGetBaseAddressOfPlane(self.surface, 0);

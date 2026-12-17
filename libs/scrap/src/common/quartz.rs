@@ -53,6 +53,19 @@ impl crate::TraitCapturer for Capturer {
                 match frame {
                     Some(mut frame) => {
                         crate::would_block_if_equal(&mut self.saved_raw_data, frame.inner())?;
+                        let (width, height) = (self.width(), self.height());
+                        if let Some(stride) = frame.packed_bgra_stride(width, height) {
+                            // The borrow prevents the next capture from overwriting these rows.
+                            return Ok(Frame::PixelBuffer(PixelBuffer {
+                                source: PixelSource::Bytes {
+                                    data: &self.saved_raw_data[..stride * height],
+                                    pixfmt: Pixfmt::BGRA,
+                                    stride,
+                                },
+                                width,
+                                height,
+                            }));
+                        }
                         frame.surface_to_bgra(self.height());
                         Ok(Frame::PixelBuffer(PixelBuffer {
                             source: PixelSource::Screen(frame),
