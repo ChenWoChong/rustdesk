@@ -561,9 +561,10 @@ impl VideoRenderer {
 
     // Same texture and checks as `on_rgba`, so the UI keeps the pixel buffer texture.
     #[cfg(all(target_os = "macos", feature = "hwcodec"))]
-    pub fn on_cv_pixel_buffer(&self, display: usize, pixel_buffer: *mut c_void) -> bool {
+    // None means no submission. Some indicates whether Flutter needs a type change event.
+    pub fn on_cv_pixel_buffer(&self, display: usize, pixel_buffer: *mut c_void) -> Option<bool> {
         let Some(func) = &*ON_CV_PIXEL_BUFFER_FUNC else {
-            return false;
+            return None;
         };
         let mut write_lock = self.map_display_sessions.write().unwrap();
         let opt_info = if !self.is_support_multi_ui_session {
@@ -572,10 +573,10 @@ impl VideoRenderer {
             write_lock.get_mut(&display)
         };
         let Some(info) = opt_info else {
-            return false;
+            return None;
         };
         if info.texture_rgba_ptr == usize::default() {
-            return false;
+            return None;
         }
         let (w, h) = unsafe {
             (
@@ -594,16 +595,16 @@ impl VideoRenderer {
                 h
             );
             if info.size != (0, 0) {
-                return false;
+                return None;
             }
         }
         unsafe { func(info.texture_rgba_ptr as _, pixel_buffer) };
         if info.notify_render_type != Some(RenderType::PixelBuffer) {
             log::info!("First CVPixelBuffer sent to Flutter for display {display} ({w}x{h})");
             info.notify_render_type = Some(RenderType::PixelBuffer);
-            true
+            Some(true)
         } else {
-            false
+            Some(false)
         }
     }
 
@@ -966,17 +967,23 @@ impl InvokeUiSession for FlutterHandler {
 
     #[inline]
     #[cfg(all(target_os = "macos", feature = "hwcodec"))]
-    fn on_cv_pixel_buffer(&self, display: usize, pixel_buffer: *mut c_void) {
+    fn on_cv_pixel_buffer(&self, display: usize, pixel_buffer: *mut c_void) -> bool {
         if !self.use_texture_render.load(Ordering::Relaxed) {
-            return;
+            return false;
         }
+        let mut submitted = false;
         for (_, session) in self.session_handlers.read().unwrap().iter() {
-            if session.renderer.on_cv_pixel_buffer(display, pixel_buffer) {
+            let Some(notify) = session.renderer.on_cv_pixel_buffer(display, pixel_buffer) else {
+                continue;
+            };
+            submitted = true;
+            if notify {
                 if let Some(stream) = &session.event_stream {
                     stream.add(EventToUI::Texture(display, false));
                 }
             }
         }
+        submitted
     }
 
     #[inline]

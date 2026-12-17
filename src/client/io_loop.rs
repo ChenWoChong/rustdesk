@@ -2995,7 +2995,6 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     *last = Some(Instant::now());
                 }
-                *frame_count.write().unwrap() += 1;
                 #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
                 if raw_active
                     .as_ref()
@@ -3003,6 +3002,7 @@ impl<T: InvokeUiSession> Remote<T> {
                 {
                     return;
                 }
+                *frame_count.write().unwrap() += 1;
                 if pixelbuffer {
                     handler.on_rgba(display, data);
                 } else {

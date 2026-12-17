@@ -37,9 +37,10 @@ pub(crate) struct Video(Arc<State>);
 
 impl Drop for Video {
     fn drop(&mut self) {
+        let mut socket = self.0.socket.lock().unwrap();
         self.0.closed.store(true, Ordering::Release);
         self.0.active.store(false, Ordering::Release);
-        if let Some(stream) = self.0.socket.lock().unwrap().take() {
+        if let Some(stream) = socket.take() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
     }
@@ -124,37 +125,36 @@ impl Video {
                         if frame.is_null() {
                             continue;
                         }
-                        let stop = state.closed.load(Ordering::Acquire)
-                            || !crate::flutter::cv_pixel_buffer_render_enabled();
-                        if !stop {
-                            session.ui_handler.on_cv_pixel_buffer(display, frame);
-                            let rgb = kind & 0x2000 != 0;
-                            let pixels = w as usize * h as usize;
-                            let bytes = if rgb {
-                                pixels * 4 / 12 * (kind & 0xfff).count_ones() as usize
-                            } else {
-                                pixels * 3 / 2
-                            };
-                            state.rgb.store(rgb, Ordering::Relaxed);
-                            state.frames.fetch_add(1, Ordering::Relaxed);
-                            state.bytes.fetch_add(bytes, Ordering::Relaxed);
-                            frames += 1;
-                            if rgb {
-                                stills += 1;
-                            }
-                            if frames == 1 {
-                                let _guard = state.socket.lock().unwrap();
-                                if !state.closed.load(Ordering::Acquire) {
-                                    state.active.store(true, Ordering::Release);
-                                    // An empty set unsubscribes just this viewer's encoded video.
-                                    session.capture_displays(vec![], vec![], vec![]);
-                                }
-                                log::info!("NV12 direct video active {w}x{h}");
-                            }
-                        }
+                        let submitted = !state.closed.load(Ordering::Acquire)
+                            && crate::flutter::cv_pixel_buffer_render_enabled()
+                            && session.ui_handler.on_cv_pixel_buffer(display, frame);
                         unsafe { CVPixelBufferRelease(frame) };
-                        if stop {
+                        if !submitted {
                             break 0;
+                        }
+                        let rgb = kind & 0x2000 != 0;
+                        let pixels = w as usize * h as usize;
+                        let bytes = if rgb {
+                            pixels * 4 / 12 * (kind & 0xfff).count_ones() as usize
+                        } else {
+                            pixels * 3 / 2
+                        };
+                        state.rgb.store(rgb, Ordering::Relaxed);
+                        state.frames.fetch_add(1, Ordering::Relaxed);
+                        state.bytes.fetch_add(bytes, Ordering::Relaxed);
+                        frames += 1;
+                        if rgb {
+                            stills += 1;
+                        }
+                        if frames == 1 {
+                            let _guard = state.socket.lock().unwrap();
+                            if state.closed.load(Ordering::Acquire) {
+                                break 0;
+                            }
+                            state.active.store(true, Ordering::Release);
+                            // Only stop encoded video after submitting a complete frame to a texture.
+                            session.capture_displays(vec![], vec![], vec![]);
+                            log::info!("NV12 direct video active {w}x{h}");
                         }
                     };
                     unsafe { rd_wire_free(wire) };
