@@ -109,10 +109,16 @@ impl<T: Subscriber + From<ConnInner>> Service for ServiceTmpl<T> {
         if lock.subscribes.get(&sub.id()).is_some() {
             return;
         }
+        let was_idle = !lock.has_subscribes();
         if lock.need_snapshot {
             lock.new_subscribes.insert(sub.id(), sub.into());
         } else {
             lock.subscribes.insert(sub.id(), sub.into());
+        }
+        if was_idle {
+            if let Some(worker) = &lock.handle {
+                worker.thread().unpark();
+            }
         }
     }
 
@@ -124,9 +130,13 @@ impl<T: Subscriber + From<ConnInner>> Service for ServiceTmpl<T> {
     }
 
     fn join(&self) {
-        self.0.write().unwrap().active = false;
-        let handle = self.0.write().unwrap().handle.take();
+        let handle = {
+            let mut lock = self.0.write().unwrap();
+            lock.active = false;
+            lock.handle.take()
+        };
         if let Some(handle) = handle {
+            handle.thread().unpark();
             if let Err(e) = handle.join() {
                 log::error!("Failed to join thread for service {}, {:?}", self.name(), e);
             }
@@ -252,6 +262,19 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
         }
     }
 
+    // A subscription or shutdown between the check and park leaves a wake
+    // token. Recheck after waking, including on a stale token or spurious wake.
+    fn wait_for_subscriber(&self) {
+        loop {
+            let state = self.0.read().unwrap();
+            if !state.active || state.has_subscribes() {
+                return;
+            }
+            drop(state);
+            thread::park();
+        }
+    }
+
     pub fn repeat<S, F, Svc>(svc: &Svc, interval_ms: u64, callback: F)
     where
         F: 'static + FnMut(Svc, &mut S) -> ResultType<()> + Send,
@@ -261,7 +284,8 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
         let interval = time::Duration::from_millis(interval_ms);
         let mut callback = callback;
         let sp = svc.clone();
-        let thread = thread::spawn(move || {
+        let mut service = svc.0.write().unwrap();
+        service.handle = Some(thread::spawn(move || {
             let mut state = S::default();
             let mut may_reset = false;
             while sp.active() {
@@ -277,9 +301,13 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
                         #[cfg(windows)]
                         crate::platform::windows::try_change_desktop();
                     }
-                } else if may_reset {
-                    state.reset();
-                    may_reset = false;
+                } else {
+                    if may_reset {
+                        state.reset();
+                        may_reset = false;
+                    }
+                    sp.wait_for_subscriber();
+                    continue;
                 }
                 let elapsed = now.elapsed();
                 if elapsed < interval {
@@ -287,8 +315,7 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
                 }
             }
             log::info!("Service {} exit", sp.name());
-        });
-        svc.0.write().unwrap().handle = Some(thread);
+        }));
     }
 
     pub fn run<F, Svc>(svc: &Svc, callback: F)
@@ -298,7 +325,8 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
     {
         let sp = svc.clone();
         let mut callback = callback;
-        let thread = thread::spawn(move || {
+        let mut service = svc.0.write().unwrap();
+        service.handle = Some(thread::spawn(move || {
             let mut error_timeout = HIBERNATE_TIMEOUT;
             while sp.active() {
                 if sp.has_subscribes() {
@@ -320,12 +348,13 @@ impl<T: Subscriber + From<ConnInner>> ServiceTmpl<T> {
                     } else {
                         log::debug!("Exit {} service inner loop", sp.name());
                     }
+                    thread::sleep(time::Duration::from_millis(HIBERNATE_TIMEOUT));
+                } else {
+                    sp.wait_for_subscriber();
                 }
-                thread::sleep(time::Duration::from_millis(HIBERNATE_TIMEOUT));
             }
             log::info!("Service {} exit", sp.name());
-        });
-        svc.0.write().unwrap().handle = Some(thread);
+        }));
     }
 
     #[inline]
@@ -354,5 +383,29 @@ impl<T: Subscriber + From<ConnInner>> ServiceSwap<T> {
 impl<T: Subscriber + From<ConnInner>> Drop for ServiceSwap<T> {
     fn drop(&mut self) {
         (self.0).0.write().unwrap().swap_new_subscribes();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn idle_service_serves_new_subscribers_and_stops_without_a_client() {
+        let service = EmptyExtraFieldService::new("test".into(), true);
+        let (tx, rx) = mpsc::channel();
+        GenericService::run(&service, move |worker| {
+            assert!(worker.is_subed(0));
+            worker.on_unsubscribe(0);
+            tx.send(()).unwrap();
+            Ok(())
+        });
+        for _ in 0..2 {
+            service.on_subscribe(ConnInner::default());
+            rx.recv_timeout(time::Duration::from_secs(2)).unwrap();
+        }
+        service.join();
+        assert!(!service.active());
     }
 }
