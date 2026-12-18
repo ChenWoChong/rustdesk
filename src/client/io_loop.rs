@@ -253,6 +253,26 @@ impl<T: InvokeUiSession> Remote<T> {
                     return;
                 }
                 self.handler.update_direct(Some(direct));
+                #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+                if conn_type == ConnType::DEFAULT_CONN {
+                    let mut profile = None;
+                    if direct && std::env::var_os("RUSTDESK_THUNDERBOLT_PEER").is_none() {
+                        if let Ok(ip) = self.handler.get_id().parse() {
+                            let local = peer.local_addr().ip();
+                            match tokio::task::spawn_blocking(move || {
+                                client::thunderbolt::auto::lookup(ip, local)
+                            })
+                            .await
+                            {
+                                Ok(Ok(value)) => profile = value,
+                                Ok(Err(e)) => log::warn!("NV12 route check failed: {e}"),
+                                Err(e) => log::warn!("NV12 route task failed: {e}"),
+                            }
+                        }
+                    }
+                    self.handler.ui_handler.set_nv12_texture(profile.is_some());
+                    self.handler.lc.write().unwrap().auto_nv12 = profile;
+                }
                 if conn_type == ConnType::DEFAULT_CONN || conn_type == ConnType::VIEW_CAMERA {
                     self.handler
                         .set_fingerprint(crate::common::pk_to_fingerprint(pk.unwrap_or_default()));

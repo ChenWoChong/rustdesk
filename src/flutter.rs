@@ -754,6 +754,19 @@ impl FlutterHandler {
 }
 
 impl InvokeUiSession for FlutterHandler {
+    #[cfg(all(target_os = "macos", feature = "hwcodec"))]
+    fn set_nv12_texture(&self, enabled: bool) {
+        let render = enabled || crate::ui_interface::use_texture_render();
+        if self.use_texture_render.swap(render, Ordering::Relaxed) != render {
+            self.display_rgbas.write().unwrap().clear();
+            self.push_event(
+                "use_texture_render",
+                &[("v", if render { "Y" } else { "N" })],
+                &[],
+            );
+        }
+    }
+
     // On the event stream, so that it keeps its order with the cursor_id events around it.
     fn set_cursor_data(&self, cd: CursorData) {
         let colors = cd.colors.to_vec();

@@ -68,18 +68,26 @@ impl Video {
     }
 
     pub(crate) fn start<T: InvokeUiSession>(session: &Session<T>, display: usize) -> Option<Self> {
-        let host = std::env::var("RUSTDESK_NV12_SSH").ok()?;
+        let lc = session.lc.read().unwrap();
+        let (host, local, rgb) = if let Some(profile) = &lc.auto_nv12 {
+            (profile.host.clone(), profile.local, false)
+        } else {
+            (
+                std::env::var("RUSTDESK_NV12_SSH").ok()?,
+                std::env::var("RUSTDESK_NV12_LOCAL").ok()?.parse().ok()?,
+                std::env::var("RUSTDESK_NV12_RGB").as_deref() == Ok("1"),
+            )
+        };
         if display != 0
             || host.is_empty()
             || host.starts_with('-')
             || !host
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"_.@-".contains(&b))
-            || !crate::flutter::cv_pixel_buffer_render_enabled()
+            || (lc.auto_nv12.is_none() && !crate::flutter::cv_pixel_buffer_render_enabled())
         {
             return None;
         }
-        let lc = session.lc.read().unwrap();
         let pi = lc.peer_info.as_ref()?;
         if lc.get_toggle_option("privacy-mode") {
             return None;
@@ -89,7 +97,6 @@ impl Video {
         }
         let d = pi.displays.first()?;
         let (w, h) = (d.width, d.height);
-        let rgb = std::env::var("RUSTDESK_NV12_RGB").as_deref() == Ok("1");
         let mode = match (w, h) {
             (5120, 2880) if rgb => "session5rgb",
             (4096, 2304) if rgb => "session4096rgb",
@@ -100,7 +107,6 @@ impl Video {
             _ => return None,
         };
         let peer: Ipv4Addr = lc.get_id().parse().ok()?;
-        let local: Ipv4Addr = std::env::var("RUSTDESK_NV12_LOCAL").ok()?.parse().ok()?;
         drop(lc);
         let state = Arc::<State>::default();
         let video = Self(state.clone());
@@ -126,7 +132,6 @@ impl Video {
                             continue;
                         }
                         let submitted = !state.closed.load(Ordering::Acquire)
-                            && crate::flutter::cv_pixel_buffer_render_enabled()
                             && session.ui_handler.on_cv_pixel_buffer(display, frame);
                         unsafe { CVPixelBufferRelease(frame) };
                         if !submitted {

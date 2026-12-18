@@ -1,4 +1,6 @@
 #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+pub(super) mod auto;
+#[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
 pub(super) mod nv12;
 
 // The launcher checks the macOS route before starting the viewer. Never apply

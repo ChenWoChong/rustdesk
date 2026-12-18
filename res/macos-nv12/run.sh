@@ -18,7 +18,7 @@ dev=$(/sbin/route -n get -inet "$sender"|awk '/interface:/ {print $2;exit}')
 }
 if [[ "$mode" == connect ]]; then
     export RUSTDESK_NV12_SSH="$host" RUSTDESK_NV12_LOCAL="$viewer"
-    export RUSTDESK_NV12_RGB="${RUSTDESK_NV12_RGB:-1}"
+    export RUSTDESK_NV12_RGB="${RUSTDESK_NV12_RGB:-0}"
     export RUSTDESK_NV12_FULLSCREEN="${RUSTDESK_NV12_FULLSCREEN:-1}"
     exec "$(dirname "$0")/../macos-thunderbolt.sh" "${3:?provide the NV12-enabled RustDesk.app path}" "$sender" 100
 fi

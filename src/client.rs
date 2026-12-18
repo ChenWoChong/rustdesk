@@ -2878,6 +2878,8 @@ pub struct LoginConfigHandler {
     // The peer-scoped part of it, and the only part that may be written back to the peer.
     pub peer_relay: bool,
     pub direct: Option<bool>,
+    #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
+    auto_nv12: Option<thunderbolt::auto::Profile>,
     pub received: bool,
     switch_uuid: Option<String>,
     #[cfg(feature = "flutter")]
@@ -3372,6 +3374,10 @@ impl LoginConfigHandler {
 
     #[cfg(all(target_os = "macos", feature = "flutter"))]
     fn thunderbolt_selected(&self) -> bool {
+        #[cfg(feature = "hwcodec")]
+        if self.auto_nv12.is_some() {
+            return self.direct == Some(true) && self.conn_type == ConnType::DEFAULT_CONN;
+        }
         self.conn_type == ConnType::DEFAULT_CONN
             && thunderbolt::selected(
                 &self.id,
