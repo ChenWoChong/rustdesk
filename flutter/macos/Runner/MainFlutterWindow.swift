@@ -1,4 +1,5 @@
 import Cocoa
+import IOKit.pwr_mgt
 import AVFoundation
 import FlutterMacOS
 import desktop_multi_window
@@ -70,6 +71,58 @@ private final class MacWheelEvents {
         let sample = samples.remove(at: index)
         return [NSNumber(value: sample.x), NSNumber(value: sample.y),
                 NSNumber(value: sample.precise ? 1 : 0)]
+    }
+}
+
+// Each Flutter engine owns its own request. Keep the window's intent while
+// asleep, but never renew the assertion on a maintenance-only system wake.
+private final class DisplayWakeLock: NSObject {
+    private var awake = CGDisplayIsAsleep(CGMainDisplayID()) == 0
+    private var assertion: IOPMAssertionID?
+    var requested = false {
+        didSet { update() }
+    }
+
+    override init() {
+        super.init()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+            center.addObserver(self, selector: #selector(sleepDisplay), name: name, object: nil)
+        }
+        center.addObserver(self, selector: #selector(wakeDisplay),
+                           name: NSWorkspace.screensDidWakeNotification, object: nil)
+    }
+
+    @objc private func sleepDisplay() {
+        awake = false
+        update()
+    }
+
+    @objc private func wakeDisplay() {
+        awake = true
+        update()
+    }
+
+    private func update() {
+        if awake && requested {
+            guard assertion == nil else { return }
+            var id: IOPMAssertionID = 0
+            if IOPMAssertionCreateWithName(kIOPMAssertionTypeNoDisplaySleep as CFString,
+                                           IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                           "RustDesk active session" as CFString, &id) == kIOReturnSuccess {
+                assertion = id
+            } else {
+                NSLog("[RustDesk] Could not keep the display awake")
+            }
+        } else if let id = assertion {
+            IOPMAssertionRelease(id)
+            assertion = nil
+        }
+    }
+
+    deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        if let id = assertion { IOPMAssertionRelease(id) }
     }
 }
 
@@ -238,10 +291,14 @@ class MainFlutterWindow: NSWindow {
     }
 
     public func setMethodHandler(registrar: FlutterPluginRegistrar) {
+        let displayWakeLock = DisplayWakeLock()
         let channel = FlutterMethodChannel(name: "org.rustdesk.rustdesk/host", binaryMessenger: registrar.messenger)
         channel.setMethodCallHandler({
             (call, result) -> Void in
                 switch call.method {
+                case "setDisplayWakeLock":
+                    displayWakeLock.requested = call.arguments as? Bool == true
+                    result(nil)
                 case "takeWheelEvent":
                     guard let timestamp = call.arguments as? NSNumber,
                           let window = registrar.view?.window else {

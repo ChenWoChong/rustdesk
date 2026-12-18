@@ -2813,7 +2813,7 @@ class SimpleWrapper<T> {
 /// Wakelock manager with reference counting for desktop.
 /// Ensures wakelock is only disabled when all sessions are closed/minimized.
 ///
-/// Note: Each isolate has its own WakelockPlus instance with independent assertion.
+/// Each isolate owns an independent display assertion.
 /// As long as one isolate has wakelock enabled, the screen stays awake.
 /// This manager handles multiple tabs within the same isolate.
 class WakelockManager {
@@ -2827,6 +2827,16 @@ class WakelockManager {
   // See: https://github.com/fluttercommunity/wakelock_plus/blob/0c74e5bbc6aefac57b6c96bb7ef987705ed559ec/wakelock_plus/lib/src/wakelock_plus_linux_plugin.dart#L48
   static bool _enabled = false;
 
+  static void _setEnabled(bool enabled) {
+    if (_enabled == enabled) return;
+    _enabled = enabled;
+    if (isMacOS) {
+      kMacOSPermChannel.invokeMethod<void>('setDisplayWakeLock', enabled);
+    } else {
+      WakelockPlus.toggle(enable: enabled);
+    }
+  }
+
   static void enable(UniqueKey key, {bool isServer = false}) {
     // Check if we should keep awake during outgoing sessions
     if (!isServer) {
@@ -2839,10 +2849,7 @@ class WakelockManager {
     if (isDesktop) {
       _enabledKeys.add(key);
     }
-    if (!_enabled) {
-      _enabled = true;
-      WakelockPlus.enable();
-    }
+    _setEnabled(true);
   }
 
   static void disable(UniqueKey key) {
@@ -2852,10 +2859,7 @@ class WakelockManager {
         return;
       }
     }
-    if (_enabled) {
-      WakelockPlus.disable();
-      _enabled = false;
-    }
+    _setEnabled(false);
   }
 }
 
