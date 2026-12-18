@@ -2078,7 +2078,13 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
         crate::port_forward::wait_for_tunnel_close_reasons().await;
         return;
     }
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    let desktop_viewer = handler.is_default();
     let mut remote = Remote::new(handler, receiver, sender);
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    if desktop_viewer {
+        return remote.run_viewer(&key, &token, round).await;
+    }
     remote.io_loop(&key, &token, round).await;
     let _ = remote.sync_jobs_status_to_local().await;
 }

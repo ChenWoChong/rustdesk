@@ -11,6 +11,22 @@
 #include <mutex>
 #include <string>
 
+// A system wake may only be a maintenance wake. Only a screen wake may
+// resume an outgoing viewer after either kind of sleep.
+extern "C" void RDObserveViewerDisplay(void (*changed)(bool)) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
+        for (NSString *name in @[NSWorkspaceWillSleepNotification,
+                                 NSWorkspaceScreensDidSleepNotification]) {
+            [center addObserverForName:name object:nil queue:nil
+                            usingBlock:^(NSNotification *) { changed(false); }];
+        }
+        [center addObserverForName:NSWorkspaceScreensDidWakeNotification object:nil queue:nil
+                        usingBlock:^(NSNotification *) { changed(true); }];
+        changed(!CGDisplayIsAsleep(CGMainDisplayID()));
+    });
+}
+
 extern "C" bool CanUseNewApiForScreenCaptureCheck() {
     #ifdef NO_InputMonitoringAuthStatus
     return false;

@@ -165,6 +165,73 @@ impl<T: InvokeUiSession> Remote<T> {
         }
     }
 
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    pub async fn run_viewer(mut self, key: &str, token: &str, round: u32) {
+        let mut display = client::viewer_power::subscribe();
+        // Gate the initial connection and every retry, including retries queued
+        // by Flutter before the sleep notification arrived.
+        if !Self::wait_for_screen(&mut display, &mut self.receiver).await {
+            self.handle_disconnected(round);
+            return;
+        }
+        tokio::select! {
+            biased;
+            _ = display.wait_for(|awake| !*awake) => {}
+            _ = self.io_loop(key, token, round) => {
+                self.sync_jobs_status_to_local().await;
+                return;
+            }
+        }
+        log::info!("Viewer paused for display or system sleep");
+        // Dropping the wire directly avoids resubscribing to encoded video.
+        #[cfg(feature = "hwcodec")]
+        self.nv12.take();
+        self.video_threads.clear();
+        if let Some(stop) = self.stop_voice_call_sender.take() {
+            if stop.send(()).is_err() {
+                log::debug!("Voice call already stopped");
+            }
+        }
+        self.handle_disconnected(round);
+        self.sync_jobs_status_to_local().await;
+        let (handler, mut receiver) = self.into_paused_viewer();
+        if Self::wait_for_screen(&mut display, &mut receiver).await
+            && !handler.connection_round_state.lock().unwrap().is_round_gt(round)
+        {
+            log::info!("Viewer resuming after screen wake");
+            handler.msgbox("restarting-show", "Connecting...", "Connection in progress. Please wait.", "");
+        }
+    }
+
+    // Drop the audio channel and remaining resources before waiting for wake.
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    fn into_paused_viewer(self) -> (Session<T>, mpsc::UnboundedReceiver<Data>) {
+        (self.handler, self.receiver)
+    }
+
+    #[cfg(all(target_os = "macos", feature = "flutter"))]
+    async fn wait_for_screen(
+        display: &mut tokio::sync::watch::Receiver<bool>,
+        receiver: &mut mpsc::UnboundedReceiver<Data>,
+    ) -> bool {
+        while !*display.borrow_and_update() {
+            tokio::select! {
+                biased;
+                event = receiver.recv() => {
+                    if matches!(event, None | Some(Data::Close)) {
+                        return false;
+                    }
+                }
+                result = display.changed() => {
+                    if result.is_err() {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     pub async fn io_loop(&mut self, key: &str, token: &str, round: u32) {
         #[cfg(target_os = "windows")]
         let _file_clip_context_holder = {
