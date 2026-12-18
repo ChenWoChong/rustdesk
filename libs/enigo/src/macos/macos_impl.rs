@@ -768,56 +768,26 @@ impl Enigo {
         }
     }
 
-    #[inline]
-    fn mouse_scroll_impl(&mut self, length: i32, is_track_pad: bool, is_horizontal: bool) {
-        let mut scroll_direction = -1; // 1 left -1 right;
-        let mut length = length;
-
-        if length < 0 {
-            length *= -1;
-            scroll_direction *= -1;
+    /// Post both axes together, preserving the original magnitude and unit.
+    pub fn scroll(&mut self, x: i32, y: i32, pixels: bool) {
+        if x == 0 && y == 0 {
+            return;
         }
-
-        if let Some(src) = self.event_source.as_ref() {
-            for _ in 0..length {
-                unsafe {
-                    let units = if is_track_pad {
-                        ScrollUnit::Pixel
-                    } else {
-                        ScrollUnit::Line
-                    };
-                    let mouse_ev = if is_horizontal {
-                        CGEventCreateScrollWheelEvent(
-                            &src,
-                            units,
-                            2, // CGWheelCount 1 = y 2 = xy 3 = xyz
-                            0,
-                            scroll_direction,
-                        )
-                    } else {
-                        CGEventCreateScrollWheelEvent(
-                            &src,
-                            units,
-                            1, // CGWheelCount 1 = y 2 = xy 3 = xyz
-                            scroll_direction,
-                        )
-                    };
-
-                    CGEventPost(CGEventTapLocation::HID, mouse_ev);
-                    CFRelease(mouse_ev as *const std::ffi::c_void);
-                }
+        let Some(src) = self.event_source.as_ref() else {
+            return;
+        };
+        let units = if pixels {
+            ScrollUnit::Pixel
+        } else {
+            ScrollUnit::Line
+        };
+        unsafe {
+            let event = CGEventCreateScrollWheelEvent(src, units, 2, y, x);
+            if !event.is_null() {
+                CGEventPost(CGEventTapLocation::HID, event);
+                CFRelease(event as *const std::ffi::c_void);
             }
         }
-    }
-
-    /// handle scroll vertically
-    pub fn mouse_scroll_y(&mut self, length: i32, is_track_pad: bool) {
-        self.mouse_scroll_impl(length, is_track_pad, false)
-    }
-
-    /// handle scroll horizontally
-    pub fn mouse_scroll_x(&mut self, length: i32, is_track_pad: bool) {
-        self.mouse_scroll_impl(length, is_track_pad, true)
     }
 }
 

@@ -35,6 +35,44 @@ class RelativeMouseState {
     private init() {}
 }
 
+// Flutter's PointerScrollEvent loses the native wheel unit. Match only events
+// that Flutter actually dispatched to a remote canvas in the same window.
+private final class MacWheelEvents {
+    private struct Sample {
+        let window: Int
+        let timestamp: Int64
+        let x: Double
+        let y: Double
+        let precise: Bool
+    }
+
+    static let shared = MacWheelEvents()
+    private var samples: [Sample] = []
+    private var monitor: Any?
+
+    private init() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self = self, event.window != nil else { return event }
+            if self.samples.count >= 64 { self.samples.removeFirst() }
+            self.samples.append(Sample(
+                window: event.windowNumber,
+                timestamp: Int64(event.timestamp * 1_000_000),
+                x: Double(event.scrollingDeltaX), y: Double(event.scrollingDeltaY),
+                precise: event.hasPreciseScrollingDeltas))
+            return event
+        }
+    }
+
+    func take(window: NSWindow, timestamp: Int64) -> [NSNumber]? {
+        guard let index = samples.firstIndex(where: {
+            $0.window == window.windowNumber && abs($0.timestamp - timestamp) <= 1
+        }) else { return nil }
+        let sample = samples.remove(at: index)
+        return [NSNumber(value: sample.x), NSNumber(value: sample.y),
+                NSNumber(value: sample.precise ? 1 : 0)]
+    }
+}
+
 class MainFlutterWindow: NSWindow {
     private static let fullscreenWorkAreaSizes = NSMapTable<NSWindow, NSValue>(
         keyOptions: [.weakMemory, .objectPointerPersonality],
@@ -58,6 +96,7 @@ class MainFlutterWindow: NSWindow {
     override func awakeFromNib() {
         rustdesk_core_main();
         _ = MainFlutterWindow.fullscreenObserver
+        _ = MacWheelEvents.shared
         let flutterViewController = FlutterViewController.init()
         let windowFrame = self.frame
         self.contentViewController = flutterViewController
@@ -203,6 +242,13 @@ class MainFlutterWindow: NSWindow {
         channel.setMethodCallHandler({
             (call, result) -> Void in
                 switch call.method {
+                case "takeWheelEvent":
+                    guard let timestamp = call.arguments as? NSNumber,
+                          let window = registrar.view?.window else {
+                        result(nil)
+                        return
+                    }
+                    result(MacWheelEvents.shared.take(window: window, timestamp: timestamp.int64Value))
                 case "setWindowTheme":
                     let arg = call.arguments as! [String: Any]
                     let themeName = arg["themeName"] as? String

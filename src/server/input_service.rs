@@ -1420,48 +1420,36 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
             _ => {}
         },
         MOUSE_TYPE_WHEEL | MOUSE_TYPE_TRACKPAD => {
-            #[allow(unused_mut)]
-            let mut x = -evt.x;
-            #[allow(unused_mut)]
-            let mut y = evt.y;
-            #[cfg(not(windows))]
-            {
-                y = -y;
-            }
-
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
-            let is_track_pad = evt_type == MOUSE_TYPE_TRACKPAD;
-
             #[cfg(target_os = "macos")]
             {
-                // TODO: support track pad on win.
-
-                // fix shift + scroll(down/up)
-                if !is_track_pad
-                    && evt
-                        .modifiers
-                        .contains(&EnumOrUnknown::new(ControlKey::Shift))
+                let pixels = evt_type == MOUSE_TYPE_TRACKPAD;
+                let limit = if pixels { 2048 } else { 120 };
+                let mut x = evt.x.clamp(-limit, limit);
+                let mut y = evt.y.clamp(-limit, limit);
+                // AppKit may already have rotated a Shift-wheel event.
+                if !pixels
+                    && x == 0
+                    && evt.modifiers.contains(&EnumOrUnknown::new(ControlKey::Shift))
                 {
                     x = y;
                     y = 0;
                 }
-
-                if x != 0 {
-                    en.mouse_scroll_x(x, is_track_pad);
-                }
-                if y != 0 {
-                    en.mouse_scroll_y(y, is_track_pad);
-                }
-            }
-
-            #[cfg(windows)]
-            if !is_track_pad {
-                x *= WHEEL_DELTA as i32;
-                y *= WHEEL_DELTA as i32;
+                en.scroll(x, y, pixels);
             }
 
             #[cfg(not(target_os = "macos"))]
             {
+                #[allow(unused_mut)]
+                let mut x = -evt.x;
+                #[cfg(not(windows))]
+                let y = -evt.y;
+                #[cfg(windows)]
+                let mut y = evt.y;
+                #[cfg(windows)]
+                if evt_type != MOUSE_TYPE_TRACKPAD {
+                    x *= WHEEL_DELTA as i32;
+                    y *= WHEEL_DELTA as i32;
+                }
                 if y != 0 {
                     en.mouse_scroll_y(y);
                 }

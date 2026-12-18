@@ -23,6 +23,7 @@ import 'local_flutter_shortcuts.dart';
 import 'wheel_page_scroll.dart';
 import 'relative_mouse_model.dart';
 import 'wheel_notch_accumulator.dart';
+import 'mac_wheel.dart';
 import '../common.dart';
 import '../consts.dart';
 
@@ -464,6 +465,7 @@ class InputModel {
   int _pressedMouseButtons = 0;
   Offset lastMousePos = Offset.zero;
   int _lastWheelTsUs = 0;
+  final _macWheel = MacWheel();
   // Android speeds up a wheel turned fast, to up to four notches a notch:
   // there an event of a notch or more goes the old way, one step.
   final _wheelNotchParts =
@@ -1478,6 +1480,7 @@ class InputModel {
     _pointerInsideImage = enter;
     _lastWheelTsUs = 0;
     _wheelNotchParts.reset();
+    _macWheel.reset();
 
     // Track active model for side button events (Linux).
     if (enter) {
@@ -1995,51 +1998,83 @@ class InputModel {
     if (isViewOnly) return;
     if (isViewCamera) return;
     if (e is PointerScrollEvent) {
-      final scrollDelta = windowsWheelDelta(e.scrollDelta);
-      if (_sendWheelNotchParts(scrollDelta)) return;
-      final rawDx = scrollDelta.dx;
-      final rawDy = scrollDelta.dy;
-      final dominantDelta = rawDx.abs() > rawDy.abs() ? rawDx.abs() : rawDy.abs();
-      final isSmooth = dominantDelta < 1;
-      final nowUs = DateTime.now().microsecondsSinceEpoch;
-      final dtUs = _lastWheelTsUs == 0 ? 0 : nowUs - _lastWheelTsUs;
-      _lastWheelTsUs = nowUs;
-      int accel = 1;
-      if (!isSmooth &&
-          dtUs > 0 &&
-          dtUs <= _wheelAccelMediumThresholdUs &&
-          (isWindows || isLinux) &&
-          peerPlatform == kPeerPlatformMacOS) {
-        final velocity = dominantDelta / dtUs;
-        if (velocity >= _wheelBurstVelocityThreshold) {
-          if (dtUs < _wheelAccelFastThresholdUs) {
-            accel = 3;
-          } else {
-            accel = 2;
-          }
+      if (isMacOS && peerPlatform == kPeerPlatformMacOS) {
+        _sendMacWheel(e);
+        return;
+      }
+      _sendWheel(windowsWheelDelta(e.scrollDelta));
+    }
+  }
+
+  Future<void> _sendMacWheel(PointerScrollEvent e) async {
+    List<num>? sample;
+    try {
+      sample = await kMacOSPermChannel.invokeListMethod<num>(
+          'takeWheelEvent', e.timeStamp.inMicroseconds);
+    } on MissingPluginException {
+      // Older native runners use the original Flutter wheel path.
+    } on PlatformException catch (error) {
+      debugPrint('Native wheel unavailable: ${error.code}');
+    }
+    if (parent.target?.closed != false || isViewOnly || isViewCamera) return;
+    if (sample == null || sample.length != 3) {
+      _sendWheel(e.scrollDelta);
+      return;
+    }
+    final precise = sample[2] != 0;
+    final delta = _macWheel.add(sample[0].toDouble(), sample[1].toDouble(),
+        precise: precise);
+    if (delta.x == 0 && delta.y == 0) return;
+    final type = precise ? 'trackpad' : 'wheel';
+    bind.sessionSendMouse(
+        sessionId: sessionId,
+        msg: '{"type":"$type","x":"${delta.x}","y":"${delta.y}"}');
+  }
+
+  void _sendWheel(Offset scrollDelta) {
+    if (_sendWheelNotchParts(scrollDelta)) return;
+    final rawDx = scrollDelta.dx;
+    final rawDy = scrollDelta.dy;
+    final dominantDelta = rawDx.abs() > rawDy.abs() ? rawDx.abs() : rawDy.abs();
+    final isSmooth = dominantDelta < 1;
+    final nowUs = DateTime.now().microsecondsSinceEpoch;
+    final dtUs = _lastWheelTsUs == 0 ? 0 : nowUs - _lastWheelTsUs;
+    _lastWheelTsUs = nowUs;
+    int accel = 1;
+    if (!isSmooth &&
+        dtUs > 0 &&
+        dtUs <= _wheelAccelMediumThresholdUs &&
+        (isWindows || isLinux) &&
+        peerPlatform == kPeerPlatformMacOS) {
+      final velocity = dominantDelta / dtUs;
+      if (velocity >= _wheelBurstVelocityThreshold) {
+        if (dtUs < _wheelAccelFastThresholdUs) {
+          accel = 3;
+        } else {
+          accel = 2;
         }
       }
-      var dx = rawDx.toInt();
-      var dy = rawDy.toInt();
-      if (rawDx.abs() > rawDy.abs()) {
-        dy = 0;
-      } else {
-        dx = 0;
-      }
-      if (dx > 0) {
-        dx = -accel;
-      } else if (dx < 0) {
-        dx = accel;
-      }
-      if (dy > 0) {
-        dy = -accel;
-      } else if (dy < 0) {
-        dy = accel;
-      }
-      bind.sessionSendMouse(
-          sessionId: sessionId,
-          msg: '{"type": "wheel", "x": "$dx", "y": "$dy"}');
     }
+    var dx = rawDx.toInt();
+    var dy = rawDy.toInt();
+    if (rawDx.abs() > rawDy.abs()) {
+      dy = 0;
+    } else {
+      dx = 0;
+    }
+    if (dx > 0) {
+      dx = -accel;
+    } else if (dx < 0) {
+      dx = accel;
+    }
+    if (dy > 0) {
+      dy = -accel;
+    } else if (dy < 0) {
+      dy = accel;
+    }
+    bind.sessionSendMouse(
+        sessionId: sessionId,
+        msg: '{"type": "wheel", "x": "$dx", "y": "$dy"}');
   }
 
   /// Sends the whole notches that partial-notch wheel events add up to.
