@@ -155,8 +155,29 @@ pub mod client {
         if *lock {
             return;
         }
-        super::start_grab_loop();
+        // Mark the loop as started before spawning it. The worker clears this
+        // flag when macOS rejects the event tap, which keeps a later session
+        // from being stuck behind a failed initialization.
         *lock = true;
+        drop(lock);
+        super::start_grab_loop();
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    pub(super) fn grab_loop_failed(error: &rdev::GrabError) {
+        if let Ok(mut lock) = IS_GRAB_STARTED.lock() {
+            *lock = false;
+        }
+        super::KEYBOARD_HOOKED.store(false, Ordering::SeqCst);
+        #[cfg(feature = "flutter")]
+        super::IS_RDEV_ENABLED.store(false, Ordering::SeqCst);
+        log::error!(
+            "rdev grab initialization failed in pid {}: {:?}",
+            std::process::id(),
+            error
+        );
+        #[cfg(all(feature = "flutter", target_os = "macos"))]
+        super::input_source::fallback_to_flutter();
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -774,7 +795,7 @@ fn start_grab_loop() {
         #[cfg(target_os = "windows")]
         rdev::set_event_popup(false);
         if let Err(error) = rdev::grab(func) {
-            log::error!("rdev Error: {:?}", error)
+            client::grab_loop_failed(&error);
         }
     });
 
@@ -1712,6 +1733,18 @@ pub mod input_source {
         set_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string(), input_source);
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn fallback_to_flutter() {
+        set_local_option(
+            CONFIG_OPTION_INPUT_SOURCE.to_string(),
+            CONFIG_INPUT_SOURCE_2.to_string(),
+        );
+        log::error!(
+            "macOS EventTap is unavailable in pid {}; switched input source to Flutter",
+            std::process::id()
+        );
+    }
+
     #[inline]
     pub fn get_cur_session_input_source() -> String {
         #[cfg(target_os = "linux")]
@@ -1745,6 +1778,19 @@ pub mod input_source {
                 CONFIG_INPUT_SOURCE_2_TIP.to_string(),
             ),
         ]
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn event_tap_failure_falls_back_to_flutter_input() {
+            let previous = get_cur_session_input_source();
+            fallback_to_flutter();
+            assert_eq!(get_cur_session_input_source(), CONFIG_INPUT_SOURCE_2);
+            set_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string(), previous);
+        }
     }
 }
 
