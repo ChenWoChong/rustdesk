@@ -68,6 +68,23 @@ impl Video {
     }
 
     pub(crate) fn start<T: InvokeUiSession>(session: &Session<T>, display: usize) -> Option<Self> {
+        Self::start_inner(session, display, None)
+    }
+
+    pub(crate) fn start_at_size<T: InvokeUiSession>(
+        session: &Session<T>,
+        display: usize,
+        width: i32,
+        height: i32,
+    ) -> Option<Self> {
+        Self::start_inner(session, display, Some((width, height)))
+    }
+
+    fn start_inner<T: InvokeUiSession>(
+        session: &Session<T>,
+        display: usize,
+        requested_size: Option<(i32, i32)>,
+    ) -> Option<Self> {
         let lc = session.lc.read().unwrap();
         let (host, local, rgb) = if let Some(profile) = &lc.auto_nv12 {
             (profile.host.clone(), profile.local, false)
@@ -96,7 +113,7 @@ impl Video {
             return None;
         }
         let d = pi.displays.first()?;
-        let (w, h) = (d.width, d.height);
+        let (w, h) = requested_size.unwrap_or((d.width, d.height));
         let mode = match (w, h) {
             (5120, 2880) if rgb => "session5rgb",
             (4096, 2304) if rgb => "session4096rgb",

@@ -740,7 +740,13 @@ pub async fn start_server(is_server: bool, no_server: bool) {
         scrap::hwcodec::start_check_process();
         crate::RendezvousMediator::start_all().await;
     } else {
-        match crate::ipc::connect(1000, "").await {
+        #[cfg(target_os = "macos")]
+        let Some(connection) = crate::ipc::connect_for_gui(no_server).await else {
+            return;
+        };
+        #[cfg(not(target_os = "macos"))]
+        let connection = crate::ipc::connect(1000, "").await;
+        match connection {
             Ok(mut conn) => {
                 if conn.send(&Data::SyncConfig(None)).await.is_ok() {
                     if let Ok(Some(data)) = conn.next_timeout(1000).await {

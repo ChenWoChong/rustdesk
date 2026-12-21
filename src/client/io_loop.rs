@@ -1840,7 +1840,7 @@ impl<T: InvokeUiSession> Remote<T> {
 
                     let display = vf.display as usize;
                     if !self.video_threads.contains_key(&display) {
-                        self.new_video_thread(display);
+                        self.new_video_thread(display, None);
                     }
                     let Some(thread) = self.video_threads.get_mut(&display) else {
                         return true;
@@ -2465,8 +2465,10 @@ impl<T: InvokeUiSession> Remote<T> {
                         #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
                         self.stop_nv12();
                         self.handler.handle_peer_switch_display(&s);
-                        if let Some(thread) = self.video_threads.get_mut(&(s.display as usize)) {
-                            thread.video_sender.send(MediaData::Reset).ok();
+                        let display = s.display as usize;
+                        if self.video_threads.remove(&display).is_some() {
+                            let size = (s.width > 0 && s.height > 0).then_some((s.width, s.height));
+                            self.new_video_thread(display, size);
                         }
 
                         let mut scale = 1.0;
@@ -3030,7 +3032,7 @@ impl<T: InvokeUiSession> Remote<T> {
         }
     }
 
-    fn new_video_thread(&mut self, display: usize) {
+    fn new_video_thread(&mut self, display: usize, nv12_size: Option<(i32, i32)>) {
         let video_queue = Arc::new(RwLock::new(ArrayQueue::new(client::VIDEO_QUEUE_SIZE)));
         let (video_sender, video_receiver) = std::sync::mpsc::channel::<MediaData>();
         let decode_fps = Arc::new(RwLock::new(None));
@@ -3047,7 +3049,16 @@ impl<T: InvokeUiSession> Remote<T> {
         let handler = self.handler.ui_handler.clone();
         #[cfg(all(target_os = "macos", feature = "flutter", feature = "hwcodec"))]
         let raw_active = {
-            self.nv12 = client::thunderbolt::nv12::Video::start(&self.handler, display);
+            self.nv12 = nv12_size
+                .map(|(width, height)| {
+                    client::thunderbolt::nv12::Video::start_at_size(
+                        &self.handler,
+                        display,
+                        width,
+                        height,
+                    )
+                })
+                .unwrap_or_else(|| client::thunderbolt::nv12::Video::start(&self.handler, display));
             self.nv12.as_ref().map(|video| video.active())
         };
         #[cfg(all(target_os = "macos", feature = "flutter"))]

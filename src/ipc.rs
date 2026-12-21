@@ -920,7 +920,6 @@ async fn handle(data: Data, stream: &mut Connection) {
                     }
                     #[cfg(target_os = "macos")]
                     {
-                        // our launchagent interval is 1 second
                         hbb_common::sleep(1.5).await;
                         std::process::Command::new("open")
                             .arg("-n")
@@ -933,7 +932,7 @@ async fn handle(data: Data, stream: &mut Connection) {
                     // in case below exit failed
                     crate::platform::quit_gui();
                 }
-                std::process::exit(-1); // to make sure --server luauchagent process can restart because SuccessfulExit used
+                std::process::exit(-1); // Older macOS agents only restart on unsuccessful exit.
             }
         }
         Data::OnlineStatus(_) => {
@@ -1588,6 +1587,26 @@ fn user_main_ipc_server_uid() -> ResultType<u32> {
     #[cfg(target_os = "macos")]
     let prefer_root = false;
     select_server_uid_for_user_main_ipc(&server_uids, active_uid(), prefer_root)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) async fn connect_for_gui(
+    no_server: bool,
+) -> Option<ResultType<ConnectionTmpl<ConnClient>>> {
+    let connection = connect(1000, "").await;
+    if connection.is_ok() || no_server || !crate::platform::start_registered_server().await {
+        return Some(connection);
+    }
+
+    // Starting an embedded server here would race launchd for the same IPC socket.
+    for _ in 0..20 {
+        hbb_common::sleep(0.1).await;
+        if let Ok(conn) = connect(250, "").await {
+            return Some(Ok(conn));
+        }
+    }
+    log::warn!("Registered server not ready, leaving hosting to launchd");
+    None
 }
 
 pub async fn connect(ms_timeout: u64, postfix: &str) -> ResultType<ConnectionTmpl<ConnClient>> {

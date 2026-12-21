@@ -243,6 +243,34 @@ pub fn install_service() -> bool {
     is_installed_daemon(false)
 }
 
+// Older installations do not restart the agent after a clean Quit AppleEvent.
+// Only request an already registered job. Never load, enable or kill a job here.
+pub(crate) async fn start_registered_server() -> bool {
+    use hbb_common::{config, tokio};
+    let uid = unsafe { hbb_common::libc::geteuid() };
+    if uid == 0
+        || !is_installed()
+        || !is_installed_daemon(false)
+        || config::option2bool("stop-service", &config::Config::get_option("stop-service"))
+    {
+        return false;
+    }
+    let job = format!("gui/{uid}/{}_server", crate::get_full_name());
+    match tokio::task::spawn_blocking(move || {
+        Command::new("/bin/launchctl")
+            .args(["kickstart", &job])
+            .output()
+    })
+    .await
+    {
+        Ok(Ok(output)) if output.status.success() => return true,
+        Ok(Ok(output)) => log::warn!("Cannot start server agent: {}", output.status),
+        Ok(Err(e)) => log::warn!("Cannot run launchctl: {e}"),
+        Err(e) => log::warn!("Server agent task failed: {e}"),
+    }
+    false
+}
+
 // Remember to check if `update_daemon_agent()` need to be changed if changing `is_installed_daemon()`.
 // No need to merge the existing dup code, because the code in these two functions are too critical.
 // New code should be written in a common function.
