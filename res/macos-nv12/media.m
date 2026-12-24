@@ -6,6 +6,7 @@
 @interface Capture : NSObject <SCStreamOutput, SCStreamDelegate>
 @property(nonatomic, strong) SCStream *stream;
 @property(nonatomic, strong) id latest;
+@property(nonatomic, strong) dispatch_semaphore_t ready;
 @end
 
 @implementation Capture
@@ -29,7 +30,11 @@
   if (!frame)
     return;
   @synchronized(self) {
+    // Replacing an unsent frame must not queue a second wakeup.
+    BOOL notify = self.latest == nil;
     self.latest = (__bridge id)frame;
+    if (notify)
+      dispatch_semaphore_signal(self.ready);
   }
 }
 @end
@@ -42,6 +47,7 @@ void startCapture(int width, int height, BOOL rgb, BOOL session) {
     exit(11);
   }
   capture = [Capture new];
+  capture.ready = dispatch_semaphore_create(0);
   CGDirectDisplayID screen = CGMainDisplayID();
   CGDisplayModeRef mode = CGDisplayCopyDisplayMode(screen);
   if (!mode)
@@ -129,10 +135,12 @@ void startCapture(int width, int height, BOOL rgb, BOOL session) {
                                                completionHandler:setup];
 }
 
-CVPixelBufferRef copyLatestFrame(void) {
+CVPixelBufferRef copyLatestFrame(double timeoutMs) {
+  dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW,
+                                           MAX(0, timeoutMs) * NSEC_PER_MSEC);
+  if (dispatch_semaphore_wait(capture.ready, deadline))
+    return NULL;
   @synchronized(capture) {
-    if (!capture.latest)
-      return NULL;
     CVPixelBufferRef frame =
         CVPixelBufferRetain((__bridge CVPixelBufferRef)capture.latest);
     capture.latest = nil;

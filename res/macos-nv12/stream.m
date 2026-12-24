@@ -128,7 +128,8 @@ static void captureFrames(RDWire *wire, int w, int h, bool rgb, bool session) {
   unsigned frames = 0;
   while (session || frames < 600)
     @autoreleasepool {
-      CVPixelBufferRef source = copyLatestFrame();
+      double timeout = (pending ? 150 : 1000) - (now() - last);
+      CVPixelBufferRef source = copyLatestFrame(timeout);
       if (!source) {
         double idle = now() - last;
         if (pending && idle >= 150) {
@@ -140,8 +141,6 @@ static void captureFrames(RDWire *wire, int w, int h, bool rgb, bool session) {
           if (rd_write_frame(wire, NULL, RD_IDLE))
             exit(4);
           last = now();
-        } else {
-          usleep(idle > 100 ? 4000 : 500);
         }
         continue;
       }
