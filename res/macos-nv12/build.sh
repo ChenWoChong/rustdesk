@@ -1,6 +1,6 @@
 #!/bin/bash
 set -eu
-out=${1:?usage: build.sh output-path [--sender-app]}
+out=${1:?usage: build.sh output-path [--sender-app|--display-test]}
 [[ "$out" == /* ]] || out="$PWD/$out"
 cd "$(dirname "$0")"
 if [[ -n "${SODIUM_PREFIX:-}" ]]; then
@@ -8,10 +8,14 @@ if [[ -n "${SODIUM_PREFIX:-}" ]]; then
 else
     sodium=($(pkg-config --cflags --libs libsodium))
 fi
+experiment=()
+if [[ "${2:-}" == --display-test ]]; then
+    experiment=(-DRD_DISPLAY_TEST metal_viewer.m -framework Metal -framework QuartzCore)
+fi
 xcrun clang -O3 -fobjc-arc -fblocks -Wall -Wextra -mmacosx-version-min=13.0 \
     -framework Foundation -framework CoreVideo -framework CoreMedia \
     -framework AppKit -framework AVFoundation -framework ScreenCaptureKit \
-    stream.m media.m wire.m -framework VideoToolbox "${sodium[@]}" -o "$out"
+    stream.m media.m wire.m -framework VideoToolbox "${sodium[@]}" "${experiment[@]}" -o "$out"
 [[ "${2:-}" == --sender-app ]] || exit 0
 
 # A dedicated identity keeps screen recording approval separate from SSH.

@@ -2,6 +2,9 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#ifdef RD_DISPLAY_TEST
+#import "metal_viewer.h"
+#endif
 
 @interface Capture : NSObject <SCStreamOutput, SCStreamDelegate>
 @property(nonatomic, strong) SCStream *stream;
@@ -190,6 +193,12 @@ void startViewer(int width, int height) {
       }
     }
   }
+#ifdef RD_DISPLAY_TEST
+  if (getenv("NV12_METAL")) {
+    startMetalViewer(window, width, height);
+    return;
+  }
+#endif
   layer = [AVSampleBufferDisplayLayer layer];
   layer.videoGravity = AVLayerVideoGravityResizeAspect;
   window.contentView.wantsLayer = YES;
@@ -208,6 +217,12 @@ void startViewer(int width, int height) {
 // Keep the layer and its last image across size changes. Only enqueue complete,
 // authenticated buffers. Never flush the old image before the next one arrives.
 void present(CVPixelBufferRef frame) {
+#ifdef RD_DISPLAY_TEST
+  if (metalViewerActive()) {
+    presentMetal(frame);
+    return;
+  }
+#endif
   if (!layer)
     return;
   CMVideoFormatDescriptionRef format = NULL;
@@ -245,6 +260,10 @@ void runWindow(void (^worker)(void)) {
     dispatch_async(dispatch_get_main_queue(), ^{
       if (layer)
         fprintf(stderr, "display_queue_skips=%u\n", skipped);
+#ifdef RD_DISPLAY_TEST
+      if (metalViewerActive())
+        reportMetalViewer();
+#endif
       [NSApp terminate:nil];
     });
   });

@@ -215,6 +215,9 @@ static void run(NSString *mode, int width, bool live, bool session) {
   bool resize = [mode isEqual:@"resize"];
   bool verify = [mode isEqual:@"verify"];
   int count = resize ? 360 : 600;
+#ifdef RD_DISPLAY_TEST
+  double submitMS[600];
+#endif
   double gaps[600], start = now(), previous = start;
   int slow = 0, stills = 0;
   RDWire *wire = NULL;
@@ -280,7 +283,13 @@ static void run(NSString *mode, int width, bool live, bool session) {
           stills++;
         if (!live)
           pattern(frame, w, h, i, YES);
+#ifdef RD_DISPLAY_TEST
+        double before = now();
+#endif
         present(frame);
+#ifdef RD_DISPLAY_TEST
+        submitMS[i] = now() - before;
+#endif
         if (kind & RD_RGB) {
           CVPixelBufferRelease(frame);
           i--;
@@ -300,6 +309,13 @@ static void run(NSString *mode, int width, bool live, bool session) {
     }
   if (tx && rd_drain(wire))
     exit(4);
+#ifdef RD_DISPLAY_TEST
+  if (!tx && live) {
+    qsort(submitMS, count, sizeof(double), cmp);
+    fprintf(stderr, "submit_ms p50=%.3f p95=%.3f\n",
+            submitMS[count / 2], submitMS[count * 95 / 100]);
+  }
+#endif
   qsort(gaps, count - 1, sizeof(double), cmp);
   printf(
       "%s width=%d frames=%d fps=%.2f gap95=%.2f max=%.2f over33=%d rgb=%d\n",
