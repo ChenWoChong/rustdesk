@@ -109,6 +109,14 @@ struct Input {
     y: i32,
 }
 
+// CGEventPost queues the move. A button in the same burst can still read
+// the previous cursor position from NSEvent, especially on drag release.
+#[cfg(any(target_os = "macos", test))]
+fn mac_button_position(last: Input, conn: i32, now: i64, relative: bool) -> Option<(i32, i32)> {
+    (last.conn == conn && !relative && (0..=2).contains(&(now - last.time)))
+        .then_some((last.x, last.y))
+}
+
 const KEY_CHAR_START: u64 = 9999;
 
 // XKB keycode for Insert key (evdev KEY_INSERT code 110 + 8 for XKB offset)
@@ -1322,6 +1330,16 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
                 }
             }
         }
+    }
+    #[cfg(target_os = "macos")]
+    if matches!(evt_type, MOUSE_TYPE_DOWN | MOUSE_TYPE_UP) {
+        let last = *LATEST_PEER_INPUT_CURSOR.lock().unwrap();
+        en.set_next_button_position(mac_button_position(
+            last,
+            conn,
+            get_time(),
+            is_relative_mouse_active(conn),
+        ));
     }
     match evt_type {
         MOUSE_TYPE_MOVE => {
@@ -2716,6 +2734,25 @@ lazy_static::lazy_static! {
         (ControlKey::Insert, true),
         (ControlKey::Delete, true),
     ].iter().map(|(a, b)| (a.value(), b.clone())).collect();
+}
+
+#[cfg(test)]
+mod mac_mouse_tests {
+    use super::*;
+
+    #[test]
+    fn button_follows_an_immediate_absolute_move_from_the_same_viewer() {
+        let last = Input {
+            conn: 1,
+            time: 100,
+            x: 1120,
+            y: 815,
+        };
+        assert_eq!(mac_button_position(last, 1, 101, false), Some((1120, 815)));
+        assert_eq!(mac_button_position(last, 2, 101, false), None);
+        assert_eq!(mac_button_position(last, 1, 101, true), None);
+        assert_eq!(mac_button_position(last, 1, 150, false), None);
+    }
 }
 
 #[cfg(test)]

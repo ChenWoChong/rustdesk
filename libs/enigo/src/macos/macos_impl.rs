@@ -109,6 +109,7 @@ enum ScrollUnit {
 /// The main struct for handling the event emitting
 pub struct Enigo {
     event_source: Option<CGEventSource>,
+    next_button_position: Option<(i32, i32)>,
     double_click_interval: u32,
     last_click_time: Option<std::time::Instant>,
     multiple_click: i64,
@@ -118,6 +119,11 @@ pub struct Enigo {
 }
 
 impl Enigo {
+    /// Use the just-posted move for the next press or release only.
+    pub fn set_next_button_position(&mut self, position: Option<(i32, i32)>) {
+        self.next_button_position = position;
+    }
+
     /// Set if ignore flags when posting events.
     pub fn set_ignore_flags(&mut self, ignore: bool) {
         self.ignore_flags = ignore;
@@ -190,6 +196,7 @@ impl Default for Enigo {
                 None
             },
             double_click_interval,
+            next_button_position: None,
             multiple_click: 1,
             last_click_time: None,
             ignore_flags: false,
@@ -271,7 +278,10 @@ impl MouseControllable for Enigo {
             }
         }
         self.last_click_time = Some(now);
-        let (current_x, current_y) = Self::mouse_location();
+        let (current_x, current_y) = self
+            .next_button_position
+            .take()
+            .unwrap_or_else(Self::mouse_location);
         let (button, event_type, btn_value) = match button {
             MouseButton::Left => (CGMouseButton::Left, CGEventType::LeftMouseDown, None),
             MouseButton::Middle => (CGMouseButton::Center, CGEventType::OtherMouseDown, None),
@@ -310,7 +320,10 @@ impl MouseControllable for Enigo {
     }
 
     fn mouse_up(&mut self, button: MouseButton) {
-        let (current_x, current_y) = Self::mouse_location();
+        let (current_x, current_y) = self
+            .next_button_position
+            .take()
+            .unwrap_or_else(Self::mouse_location);
         let (button, event_type, btn_value) = match button {
             MouseButton::Left => (CGMouseButton::Left, CGEventType::LeftMouseUp, None),
             MouseButton::Middle => (CGMouseButton::Center, CGEventType::OtherMouseUp, None),
