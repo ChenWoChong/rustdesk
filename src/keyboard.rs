@@ -1672,6 +1672,8 @@ pub fn keycode_to_rdev_key(keycode: u32) -> Key {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod input_source {
     #[cfg(target_os = "macos")]
+    use super::{AtomicBool, Ordering};
+    #[cfg(target_os = "macos")]
     use hbb_common::log;
     use hbb_common::SessionID;
 
@@ -1687,6 +1689,10 @@ pub mod input_source {
 
     pub const CONFIG_INPUT_SOURCE_DEFAULT: &str = CONFIG_INPUT_SOURCE_1;
 
+    // A temporary permission failure must not overwrite the user's selection.
+    #[cfg(target_os = "macos")]
+    static EVENT_TAP_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+
     pub fn init_input_source() {
         #[cfg(target_os = "linux")]
         if !crate::platform::linux::is_x11() {
@@ -1695,13 +1701,13 @@ pub mod input_source {
             return;
         }
         #[cfg(target_os = "macos")]
-        if !crate::platform::macos::is_can_input_monitoring(false) {
-            log::error!("init_input_source, is_can_input_monitoring() false");
-            set_local_option(
-                CONFIG_OPTION_INPUT_SOURCE.to_string(),
-                CONFIG_INPUT_SOURCE_2.to_string(),
-            );
-            return;
+        {
+            let allowed = crate::platform::macos::is_can_input_monitoring(false);
+            EVENT_TAP_UNAVAILABLE.store(!allowed, Ordering::SeqCst);
+            if !allowed {
+                log::error!("init_input_source, is_can_input_monitoring() false");
+                return;
+            }
         }
         let cur_input_source = get_cur_session_input_source();
         if cur_input_source == CONFIG_INPUT_SOURCE_1 {
@@ -1721,6 +1727,8 @@ pub mod input_source {
                 log::error!("change_input_source, is_can_input_monitoring() false");
                 return;
             }
+            #[cfg(target_os = "macos")]
+            EVENT_TAP_UNAVAILABLE.store(false, Ordering::SeqCst);
             // It is ok to start grab loop multiple times.
             super::client::start_grab_loop();
             super::IS_RDEV_ENABLED.store(true, super::Ordering::SeqCst);
@@ -1735,10 +1743,7 @@ pub mod input_source {
 
     #[cfg(target_os = "macos")]
     pub(super) fn fallback_to_flutter() {
-        set_local_option(
-            CONFIG_OPTION_INPUT_SOURCE.to_string(),
-            CONFIG_INPUT_SOURCE_2.to_string(),
-        );
+        EVENT_TAP_UNAVAILABLE.store(true, Ordering::SeqCst);
         log::error!(
             "macOS EventTap is unavailable in pid {}; switched input source to Flutter",
             std::process::id()
@@ -1747,6 +1752,10 @@ pub mod input_source {
 
     #[inline]
     pub fn get_cur_session_input_source() -> String {
+        #[cfg(target_os = "macos")]
+        if EVENT_TAP_UNAVAILABLE.load(Ordering::SeqCst) {
+            return CONFIG_INPUT_SOURCE_2.to_string();
+        }
         #[cfg(target_os = "linux")]
         if !crate::platform::linux::is_x11() {
             return CONFIG_INPUT_SOURCE_2.to_string();
@@ -1785,11 +1794,16 @@ pub mod input_source {
         use super::*;
 
         #[test]
-        fn event_tap_failure_falls_back_to_flutter_input() {
-            let previous = get_cur_session_input_source();
+        fn event_tap_failure_keeps_the_default_input_preference() {
+            let previous = get_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string());
+            set_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string(), String::new());
+            assert_eq!(get_cur_session_input_source(), CONFIG_INPUT_SOURCE_1);
             fallback_to_flutter();
             assert_eq!(get_cur_session_input_source(), CONFIG_INPUT_SOURCE_2);
+            let saved = get_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string());
+            EVENT_TAP_UNAVAILABLE.store(false, Ordering::SeqCst);
             set_local_option(CONFIG_OPTION_INPUT_SOURCE.to_string(), previous);
+            assert!(saved.is_empty());
         }
     }
 }
