@@ -241,7 +241,7 @@ void runMultiWindow(
   switch (appType) {
     case kAppTypeDesktopRemote:
       // If screen rect is set, the window will be moved to the target screen and then set fullscreen.
-      if (argument['screen_rect'] == null) {
+      if (argument['screen_rect'] == null && argument['fullscreen'] != true) {
         // display can be used to control the offset of the window.
         await restoreWindowPosition(
           WindowType.RemoteDesktop,

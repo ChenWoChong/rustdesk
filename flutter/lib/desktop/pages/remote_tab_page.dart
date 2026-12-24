@@ -117,6 +117,10 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
 
     if (!_isScreenRectSet) {
       Future.delayed(Duration.zero, () {
+        if (widget.params['fullscreen'] == true) {
+          stateGlobal.setFullscreen(true);
+          return;
+        }
         restoreWindowPosition(
           WindowType.RemoteDesktop,
           windowId: windowId(),
@@ -438,6 +442,11 @@ class _ConnectionTabPageState extends State<ConnectionTabPage> {
       final screenRect = parseParamScreenRect(args);
       final prePeerCount = tabController.length;
       Future.delayed(Duration.zero, () async {
+        if (args['fullscreen'] == true) {
+          await windowOnTop(windowId());
+          stateGlobal.setFullscreen(true);
+          return;
+        }
         if (stateGlobal.fullscreen.isTrue) {
           await WindowController.fromWindowId(windowId()).setFullscreen(false);
           stateGlobal.setFullscreen(false, procWnd: false);

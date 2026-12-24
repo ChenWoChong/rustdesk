@@ -552,7 +552,7 @@ abstract class BasePeerCard extends StatelessWidget {
       peer: peer,
       tab: tab,
       connect: (BuildContext context, String id) =>
-          connectInPeerTab(context, peer, tab),
+          connectInPeerTab(context, peer, tab, startFullscreen: isMacOS),
       popupMenuEntryBuilder: _buildPopupMenuEntry,
     );
   }
@@ -1574,6 +1574,7 @@ class TagPainter extends CustomPainter {
 
 void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
     {bool isFileTransfer = false,
+    bool startFullscreen = false,
     bool isViewCamera = false,
     bool isTcpTunneling = false,
     bool isRDP = false,
@@ -1606,6 +1607,7 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
     }
   }
   connect(context, peer.id,
+      startFullscreen: startFullscreen,
       loginMethod: loginMethod,
       password: password,
       isSharedPassword: isSharedPassword,

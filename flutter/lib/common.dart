@@ -2580,6 +2580,7 @@ List<String>? urlLinkToCmdArgs(Uri uri) {
 
 connectMainDesktop(String id,
     {required bool isFileTransfer,
+    bool startFullscreen = false,
     required bool isViewCamera,
     required bool isTerminal,
     required bool isTcpTunneling,
@@ -2619,6 +2620,7 @@ connectMainDesktop(String id,
         forceRelay: forceRelay);
   } else {
     await rustDeskWinManager.newRemoteDesktop(id,
+        startFullscreen: startFullscreen,
         loginMethod: loginMethod,
         password: password,
         isSharedPassword: isSharedPassword,
@@ -2633,6 +2635,7 @@ connectMainDesktop(String id,
 /// If [isRDP], starts a session only for rdp.
 connect(BuildContext context, String id,
     {bool isFileTransfer = false,
+    bool startFullscreen = false,
     bool isViewCamera = false,
     bool isTerminal = false,
     bool isTcpTunneling = false,
@@ -2666,6 +2669,7 @@ connect(BuildContext context, String id,
     if (desktopType == DesktopType.main) {
       await connectMainDesktop(
         id,
+        startFullscreen: startFullscreen,
         loginMethod: loginMethod,
         isFileTransfer: isFileTransfer,
         isViewCamera: isViewCamera,

@@ -187,6 +187,7 @@ class RustDeskMultiWindowManager {
     List<int> windows,
     String msg, {
     Rect? screenRect,
+    bool startFullscreen = false,
   }) async {
     if (openInTabs) {
       if (windows.isEmpty) {
@@ -200,7 +201,7 @@ class RustDeskMultiWindowManager {
       if (_inactiveWindows.isNotEmpty) {
         for (final windowId in windows) {
           if (_inactiveWindows.contains(windowId)) {
-            if (screenRect == null) {
+            if (screenRect == null && !startFullscreen) {
               await restoreWindowPosition(type,
                   windowId: windowId, peerId: remoteId);
             }
@@ -224,6 +225,7 @@ class RustDeskMultiWindowManager {
     String methodName,
     String remoteId,
     List<int> windows, {
+    bool startFullscreen = false,
     String? password,
     String loginMethod = '',
     bool? forceRelay,
@@ -235,6 +237,7 @@ class RustDeskMultiWindowManager {
     var params = {
       "type": type.index,
       "id": remoteId,
+      if (startFullscreen) "fullscreen": true,
       "password": password,
       "forceRelay": forceRelay
     };
@@ -263,16 +266,22 @@ class RustDeskMultiWindowManager {
       for (final windowId in windows) {
         if (await DesktopMultiWindow.invokeMethod(
             windowId, kWindowEventActiveSession, remoteId)) {
+          if (startFullscreen) {
+            await DesktopMultiWindow.invokeMethod(
+                windowId, kWindowEventSetFullscreen, 'true');
+          }
           return MultiWindowCallResult(windowId, null);
         }
       }
     }
 
-    return _newSession(openInTabs, type, methodName, remoteId, windows, msg);
+    return _newSession(openInTabs, type, methodName, remoteId, windows, msg,
+        startFullscreen: startFullscreen);
   }
 
   Future<MultiWindowCallResult> newRemoteDesktop(
     String remoteId, {
+    bool startFullscreen = false,
     String? password,
     String loginMethod = '',
     bool? isSharedPassword,
@@ -284,6 +293,7 @@ class RustDeskMultiWindowManager {
       kWindowEventNewRemoteDesktop,
       remoteId,
       _remoteDesktopWindows,
+      startFullscreen: startFullscreen,
       password: password,
       loginMethod: loginMethod,
       forceRelay: forceRelay,
