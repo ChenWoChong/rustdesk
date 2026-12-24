@@ -245,6 +245,10 @@ class ToolbarState {
 
   RxBool collapse = false.obs;
   RxBool hide = false.obs;
+  final displayMode = false.obs;
+
+  bool get hidden => hide.value ||
+      (isMacOS && displayMode.value && stateGlobal.fullscreen.value);
 
   // Track initialization state to prevent flickering
   final RxBool initialized = false.obs;
@@ -286,6 +290,11 @@ class ToolbarState {
 
       collapse.value = results[0] ?? false;
       hide.value = results[1] ?? false;
+      if (isMacOS && desktopType == DesktopType.remote) {
+        displayMode.value = await bind.sessionGetOption(
+                sessionId: sessionId, arg: kOptionMacOSDisplayMode) ==
+            'Y';
+      }
     } finally {
       _isInitializing = false;
       initialized.value = true;
@@ -492,7 +501,6 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
   }
 
   RxBool get collapse => widget.state.collapse;
-  RxBool get hide => widget.state.hide;
   bool get pin => widget.state.pin;
 
   PeerInfo get pi => widget.ffi.ffiModel.pi;
@@ -691,7 +699,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         return const SizedBox.shrink();
       }
       // If toolbar is hidden, return empty widget
-      if (hide.value) {
+      if (widget.state.hidden) {
         return const SizedBox.shrink();
       }
       final edge = _edge.value;
@@ -1765,6 +1773,24 @@ class _DisplayMenuState extends State<_DisplayMenu> {
     menuChildrenGetter(_IconSubmenuButtonState state) {
       final menuChildren = <Widget>[
         _screenAdjustor.adjustWindow(context),
+        if (isMacOS && ffi.connType == ConnType.defaultConn)
+          CkbMenuButton(
+            ffi: ffi,
+            value: widget.state.displayMode.value,
+            child: Text('${translate("Fullscreen")} · '
+                '${translate("Hide Toolbar")}  (⌃⌥⌘ Esc)'),
+            onChanged: (enabled) async {
+              if (enabled == null) return;
+              await bind.sessionPeerOption(
+                  sessionId: ffi.sessionId,
+                  name: kOptionMacOSDisplayMode,
+                  value: enabled ? 'Y' : '');
+              widget.state.displayMode.value = enabled;
+              if (enabled && mounted && !stateGlobal.fullscreen.value) {
+                widget.setFullscreen(true);
+              }
+            },
+          ),
         viewStyle(customPercent: _customPercent),
         scrollStyle(state, colorScheme),
         imageQuality(),

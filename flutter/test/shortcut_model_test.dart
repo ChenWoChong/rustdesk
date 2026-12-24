@@ -5,17 +5,19 @@ import 'package:dash_chat_2/dash_chat_2.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_hbb/common.dart' show SessionID;
+import 'package:flutter_hbb/common.dart' show DesktopType, SessionID, desktopType;
 import 'package:flutter_hbb/common/widgets/keyboard_shortcuts/shortcut_constants.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/desktop/widgets/remote_toolbar.dart' show ToolbarState;
 import 'package:flutter_hbb/models/chat_model.dart';
 import 'package:flutter_hbb/models/input_model.dart';
 import 'package:flutter_hbb/models/local_flutter_shortcuts.dart';
 import 'package:flutter_hbb/models/model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/shortcut_model.dart';
+import 'package:flutter_hbb/models/state_model.dart';
 import 'package:uuid/uuid.dart';
 
 class _ChatBinding extends Fake implements RustdeskImpl {
@@ -43,6 +45,18 @@ class _ChatBinding extends Fake implements RustdeskImpl {
 }
 
 class _ToolbarBinding extends _ChatBinding {
+  SessionID? displayPeer;
+  @override
+  String getLocalFlutterOption({required String k, dynamic hint}) => '';
+  @override
+  Future<bool?> sessionGetToggleOption(
+          {required SessionID sessionId, required String arg, dynamic hint}) async =>
+      false;
+  @override
+  Future<String?> sessionGetOption(
+          {required SessionID sessionId, required String arg, dynamic hint}) async =>
+      sessionId == displayPeer && arg == kOptionMacOSDisplayMode ? 'Y' : '';
+
   String option = '';
   int voiceCallRequests = 0;
   @override
@@ -173,6 +187,27 @@ void main() {
   });
 
   tearDown(() => model.clear());
+
+  test('display mode hides only the selected peer toolbar in fullscreen', () async {
+    final previous = desktopType;
+    final fullscreen = stateGlobal.fullscreen.value;
+    addTearDown(() {
+      desktopType = previous;
+      stateGlobal.fullscreen.value = fullscreen;
+    });
+    desktopType = DesktopType.remote;
+    platformFFI.setBindingForTesting(
+        _ToolbarBinding()..displayPeer = session.sessionId);
+    final display = ToolbarState();
+    final other = ToolbarState();
+    await display.init(session.sessionId);
+    await other.init(const Uuid().v4obj());
+    stateGlobal.fullscreen.value = true;
+    expect(display.hidden, isTrue);
+    expect(other.hidden, isFalse);
+    stateGlobal.fullscreen.value = false;
+    expect(display.hidden, isFalse);
+  }, skip: !isMacOS);
 
   for (final peer in [
     kPeerPlatformWindows,

@@ -523,6 +523,19 @@ pub fn try_dispatch(
     // while it is held must not consume the key-up owed to the remote.
     let action_id = match event.event_type {
         EventType::KeyPress(key) if super::TO_RELEASE.lock().unwrap().contains_key(&key) => None,
+        // The fullscreen toolbar is unreachable in display mode, even when
+        // ordinary shortcuts are disabled or passed through to the peer.
+        #[cfg(target_os = "macos")]
+        EventType::KeyPress(rdev::Key::Escape)
+            if super::client::get_modifiers_state(false, false, false, false)
+                == (true, true, false, true)
+                && crate::flutter::sessions::get_session_by_session_id(sid).is_some_and(|s| {
+                    s.is_default()
+                        && s.get_option(base::config::keys::OPTION_MACOS_DISPLAY_MODE.into()) == "Y"
+                }) =>
+        {
+            Some(action_id::TOGGLE_FULLSCREEN.into())
+        }
         _ => match_event(event),
     };
     let Some(action_id) = action_id else {
