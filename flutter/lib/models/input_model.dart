@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'dart:ui' as ui;
@@ -434,7 +433,6 @@ class InputModel {
   // trackpad
   var _trackpadLastDelta = Offset.zero;
   var _stopFling = true;
-  var _fling = false;
   Timer? _flingTimer;
   final _flingBaseDelay = 30;
   final _trackpadAdjustPeerLinux = 0.06;
@@ -1740,13 +1738,11 @@ class InputModel {
   void _scheduleFling(double x, double y, int delay) {
     if (isViewCamera) return;
     if ((x == 0 && y == 0) || _stopFling) {
-      _fling = false;
       return;
     }
 
     _flingTimer = Timer(Duration(milliseconds: delay), () {
       if (_stopFling) {
-        _fling = false;
         return;
       }
 
@@ -1765,7 +1761,6 @@ class InputModel {
       var delay = _flingBaseDelay;
 
       if (dx == 0 && dy == 0) {
-        _fling = false;
         return;
       }
 
@@ -1774,19 +1769,6 @@ class InputModel {
           msg: '{"type": "trackpad", "x": "$dx", "y": "$dy"}');
       _scheduleFling(x, y, delay);
     });
-  }
-
-  void waitLastFlingDone() {
-    if (_fling) {
-      _stopFling = true;
-    }
-    for (var i = 0; i < 5; i++) {
-      if (!_fling) {
-        break;
-      }
-      sleep(Duration(milliseconds: 10));
-    }
-    _flingTimer?.cancel();
   }
 
   void onPointerPanZoomEnd(PointerPanZoomEndEvent e) {
@@ -1801,7 +1783,8 @@ class InputModel {
         msg: json.encode(
             PointerEventToRust(kPointerEventKindTouch, 'scale', 0).toJson()));
 
-    waitLastFlingDone();
+    // The timer runs on this isolate. Waiting here blocks input and the timer.
+    _flingTimer?.cancel();
     _stopFling = false;
 
     // 2.0 is an experience value
@@ -1811,7 +1794,6 @@ class InputModel {
     }
     if (_trackpadLastDelta.dx.abs() > minFlingValue ||
         _trackpadLastDelta.dy.abs() > minFlingValue) {
-      _fling = true;
       _scheduleFling(
           _trackpadLastDelta.dx, _trackpadLastDelta.dy, _flingBaseDelay);
     }
