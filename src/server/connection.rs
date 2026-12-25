@@ -1358,10 +1358,16 @@ impl Connection<'_> {
         }
         #[cfg(target_os = "macos")]
         reset_input_ondisconn();
+        #[cfg(target_os = "macos")]
+        let (mut input_perm_ok, mut last_perm_check) = (false, None);
         loop {
             match receiver.recv_timeout(std::time::Duration::from_millis(500)) {
                 Ok(v) => match v {
                     MessageInput::Mouse(mouse_input) => {
+                        #[cfg(target_os = "macos")]
+                        if mouse_input.simulate {
+                            check_mac_input_permission(&mut input_perm_ok, &mut last_perm_check);
+                        }
                         handle_mouse(
                             &mouse_input.msg,
                             mouse_input.conn_id,
@@ -1372,6 +1378,8 @@ impl Connection<'_> {
                         );
                     }
                     MessageInput::Key((mut msg, press)) => {
+                        #[cfg(target_os = "macos")]
+                        check_mac_input_permission(&mut input_perm_ok, &mut last_perm_check);
                         // Set the press state to false, use `down` only in `handle_key()`.
                         msg.press = false;
                         if press {
@@ -1385,6 +1393,8 @@ impl Connection<'_> {
                         }
                     }
                     MessageInput::Pointer((msg, id)) => {
+                        #[cfg(target_os = "macos")]
+                        check_mac_input_permission(&mut input_perm_ok, &mut last_perm_check);
                         handle_pointer(&msg, id);
                     }
                     MessageInput::BlockOn => {

@@ -53,6 +53,18 @@ extern "C" bool IsCanScreenRecording(bool prompt) {
     #endif
 }
 
+extern "C" bool IsCanPostEvent(bool prompt) {
+    #ifdef NO_InputMonitoringAuthStatus
+    return true;
+    #else
+    bool res = CGPreflightPostEventAccess();
+    if (!res && prompt) {
+        CGRequestPostEventAccess();
+    }
+    return res;
+    #endif
+}
+
 
 // https://github.com/codebytere/node-mac-permissions/blob/main/permissions.mm
 

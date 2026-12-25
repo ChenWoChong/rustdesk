@@ -117,6 +117,41 @@ fn mac_button_position(last: Input, conn: i32, now: i64, relative: bool) -> Opti
         .then_some((last.x, last.y))
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn should_check_mac_input_permission(
+    already_ok: bool,
+    last_check: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    !already_ok
+        && last_check.map_or(true, |t| {
+            now.saturating_duration_since(t) >= std::time::Duration::from_secs(30)
+        })
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn check_mac_input_permission(
+    already_ok: &mut bool,
+    last_check: &mut Option<std::time::Instant>,
+) {
+    let now = std::time::Instant::now();
+    if !should_check_mac_input_permission(*already_ok, *last_check, now) {
+        return;
+    }
+    *last_check = Some(now);
+    let post_event = crate::platform::macos::is_can_post_event(false);
+    let accessibility = crate::platform::macos::is_process_trusted(false);
+    if post_event && accessibility {
+        *already_ok = true;
+    } else {
+        log::error!(
+            "macOS input injection blocked (post_event={}, accessibility={}); grant Accessibility to RustDesk",
+            post_event,
+            accessibility
+        );
+    }
+}
+
 const KEY_CHAR_START: u64 = 9999;
 
 // XKB keycode for Insert key (evdev KEY_INSERT code 110 + 8 for XKB offset)
@@ -2752,6 +2787,23 @@ mod mac_mouse_tests {
         assert_eq!(mac_button_position(last, 2, 101, false), None);
         assert_eq!(mac_button_position(last, 1, 101, true), None);
         assert_eq!(mac_button_position(last, 1, 150, false), None);
+    }
+
+    #[test]
+    fn input_permission_check_skips_once_granted_and_throttles_when_denied() {
+        let t0 = std::time::Instant::now();
+        assert!(should_check_mac_input_permission(false, None, t0));
+        assert!(!should_check_mac_input_permission(
+            false,
+            Some(t0),
+            t0 + std::time::Duration::from_secs(29),
+        ));
+        assert!(should_check_mac_input_permission(
+            false,
+            Some(t0),
+            t0 + std::time::Duration::from_secs(30),
+        ));
+        assert!(!should_check_mac_input_permission(true, None, t0));
     }
 }
 

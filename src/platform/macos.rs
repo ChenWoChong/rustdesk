@@ -117,6 +117,7 @@ extern "C" {
     static kAXTrustedCheckOptionPrompt: CFStringRef;
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> BOOL;
     fn InputMonitoringAuthStatus(_: BOOL) -> BOOL;
+    fn IsCanPostEvent(_: BOOL) -> BOOL;
     fn IsCanScreenRecording(_: BOOL) -> BOOL;
     fn CanUseNewApiForScreenCaptureCheck() -> BOOL;
     fn MacCheckAdminAuthorization() -> BOOL;
@@ -161,7 +162,14 @@ fn unsafe_is_process_trusted(prompt: bool) -> bool {
             value,
             kAXTrustedCheckOptionPrompt as _,
         );
-        AXIsProcessTrustedWithOptions(options as _) == YES
+        AXIsProcessTrustedWithOptions(options as _) == YES && is_can_post_event(prompt)
+    }
+}
+
+pub fn is_can_post_event(prompt: bool) -> bool {
+    unsafe {
+        let value = if prompt { YES } else { NO };
+        IsCanPostEvent(value) == YES
     }
 }
 
