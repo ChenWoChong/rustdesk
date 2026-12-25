@@ -16,7 +16,7 @@ mkdir -p "$bin"
 res/macos-nv12/build.sh "$bin/nv3"
 ```
 
-仅发送端需要构建采集程序。启动后，在「隐私与安全性 → 屏幕与系统音频录制」允许 RustDesk NV12。重新签名可能需要重新授权。
+仅发送端需要构建采集程序。启动后，在「隐私与安全性 → 屏幕与系统音频录制」允许 RustDesk NV12。首次构建前可运行 `res/macos-nv12/setup-dev-cert.sh`（或设置 `MACOS_CODESIGN_IDENTITY`），用固定本地证书签名以保留系统的屏幕录制授权；未设置时退回临时签名（每次重编可能需要重新授权）。
 
 ```sh
 res/macos-nv12/build.sh "$bin/nv3" --sender-app

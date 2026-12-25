@@ -23,7 +23,12 @@ xcrun swiftc -swift-version 5 -O -target x86_64-apple-macos13.0 -emit-library \
     "$work/TextRgba.swift" "$src/TextureRgbaRendererPlugin.swift" \
     res/macos-nv12/SessionProbe.swift "$objects/TextureRgbaApi.o" \
     -o "$app/Contents/Frameworks/$framework"
+sign_id=${MACOS_CODESIGN_IDENTITY:-}
+if [[ -z "$sign_id" ]] && grep -Fq '"RustDesk Local Dev"' < <(security find-identity -v -p codesigning 2>/dev/null); then
+    sign_id="RustDesk Local Dev"
+fi
+sign_id=${sign_id:--}
 codesign -d --entitlements - --xml "$release/RustDesk.app" > "$work/rights.plist"
-codesign -f -s - "$app/Contents/Frameworks/texture_rgba_renderer.framework"
-codesign -f -s - --entitlements "$work/rights.plist" "$app"
+codesign -f -s "$sign_id" "$app/Contents/Frameworks/texture_rgba_renderer.framework"
+codesign -f -s "$sign_id" --entitlements "$work/rights.plist" "$app"
 codesign --verify --deep --strict "$app"

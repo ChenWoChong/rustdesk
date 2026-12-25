@@ -35,5 +35,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>NSScreenCaptureUsageDescription</key><string>Share this screen over an authenticated Thunderbolt connection.</string>
 </dict></plist>
 PLIST
-codesign --force --sign - "$app"
+sign_id=${MACOS_CODESIGN_IDENTITY:-}
+if [[ -z "$sign_id" ]] && grep -Fq '"RustDesk Local Dev"' < <(security find-identity -v -p codesigning 2>/dev/null); then
+    sign_id="RustDesk Local Dev"
+fi
+codesign --force --sign "${sign_id:--}" "$app"
 install -m 755 send-live.sh "$dir/send-live.sh"
